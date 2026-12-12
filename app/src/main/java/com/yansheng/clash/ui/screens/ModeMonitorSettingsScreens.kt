@@ -362,8 +362,14 @@ fun SettingsScreen(
             }
 
             item {
+                val cmdText = "adb shell pm grant com.yansheng.clash android.permission.WRITE_SECURE_SETTINGS"
                 Card(
-                    onClick = { viewModel.refreshLocalState() },
+                    onClick = {
+                        val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("adb_grant", cmdText))
+                        android.widget.Toast.makeText(context, "已复制授权命令", android.widget.Toast.LENGTH_SHORT).show()
+                        viewModel.refreshLocalState()
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .transformedHeight(this, transformationSpec),
@@ -380,12 +386,12 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.labelMedium
                         )
                         Text(
-                            text = "adb shell pm grant com.yansheng.clash android.permission.WRITE_SECURE_SETTINGS",
+                            text = cmdText,
                             style = MaterialTheme.typography.bodyExtraSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "当前系统代理: $currentSysProxy",
+                            text = "点击卡片复制命令 · 当前: $currentSysProxy",
                             style = MaterialTheme.typography.bodyExtraSmall,
                             color = MaterialTheme.colorScheme.primary
                         )

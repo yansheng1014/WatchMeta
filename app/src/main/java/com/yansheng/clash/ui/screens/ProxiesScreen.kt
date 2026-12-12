@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Sort
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.runtime.Composable
@@ -31,10 +33,10 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
-import androidx.wear.compose.material3.CompactButton
-import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
@@ -73,20 +75,7 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
 
     ScreenScaffold(
         scrollState = listState,
-        contentPadding = PaddingValues(top = 42.dp, bottom = 68.dp, start = 10.dp, end = 10.dp),
-        edgeButton = {
-            if (activeGroup != null) {
-                EdgeButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        viewModel.testGroupDelays(activeGroup.name)
-                    },
-                    enabled = !isTesting
-                ) {
-                    Text(if (isTesting) "测速中..." else "整组测速")
-                }
-            }
-        }
+        contentPadding = PaddingValues(top = 42.dp, bottom = 44.dp, start = 10.dp, end = 10.dp)
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
@@ -130,7 +119,29 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
                     )
                 }
             } else {
-                // 策略组切换
+                // 1. 顶部第一顺位：整组测速按钮（符合逻辑，打开节点页即可一键测速）
+                item {
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            viewModel.testGroupDelays(activeGroup.name)
+                        },
+                        enabled = !isTesting,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, transformationSpec),
+                        transformation = SurfaceTransformation(transformationSpec),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        icon = { Icon(Icons.Rounded.Speed, contentDescription = null) },
+                        label = { Text(if (isTesting) "正在测速..." else "整组测速") },
+                        secondaryLabel = { Text("${activeGroup.all.size} 个节点 · HTTP 204") }
+                    )
+                }
+
+                // 2. 策略组切换
                 if (groups.size > 1) {
                     item {
                         FilledTonalButton(
@@ -141,22 +152,34 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
                             transformation = SurfaceTransformation(transformationSpec),
                             icon = { Icon(Icons.Rounded.SwapHoriz, contentDescription = null) },
                             label = { Text("切换组 (${selectedGroupIndex + 1}/${groups.size})") },
-                            secondaryLabel = { Text("${activeGroup.type} · ${activeGroup.all.size} 节点") }
+                            secondaryLabel = { Text("${activeGroup.type} · 当前: ${activeGroup.current}") }
                         )
                     }
                 }
 
-                // 布局切换（单列 / 双列）与按延迟排序工具条
+                // 3. 等宽居中对称的双操作按钮（单列/双列 + 延迟排序）
                 item {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .transformedHeight(this, transformationSpec),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CompactButton(
+                        Card(
                             onClick = { viewModel.setProxyTwoColumn(!settings.proxyListTwoColumn) },
-                            icon = {
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp),
+                            shape = RoundedCornerShape(19.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Icon(
                                     imageVector = if (settings.proxyListTwoColumn) {
                                         Icons.Rounded.ViewAgenda
@@ -164,33 +187,59 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
                                         Icons.Rounded.GridView
                                     },
                                     contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp),
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
-                            },
-                            label = { Text(if (settings.proxyListTwoColumn) "单列" else "双列") }
-                        )
-                        CompactButton(
+                                Text(
+                                    text = if (settings.proxyListTwoColumn) "单列" else "双列",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        Card(
                             onClick = { sortByDelay = !sortByDelay },
-                            icon = {
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp),
+                            shape = RoundedCornerShape(19.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (sortByDelay) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                }
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Sort,
                                     contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp),
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
-                            },
-                            label = { Text(if (sortByDelay) "默认序" else "延迟序") }
-                        )
+                                Text(
+                                    text = if (sortByDelay) "延迟序" else "默认序",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
 
-                // 双列卡片布局 vs 单列原生 RadioButton 布局
+                // 4. 双列固定高度不堆叠布局 vs 单列标准 Wear M3 RadioButton 布局
                 if (settings.proxyListTwoColumn) {
                     val rows = displayNodes.chunked(2)
                     items(rows) { pair ->
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .transformedHeight(this, transformationSpec),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             pair.forEach { nodeName ->
@@ -214,8 +263,11 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         viewModel.selectProxyNode(activeGroup.name, nodeName)
                                     },
-                                    modifier = Modifier.weight(1f),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(56.dp),
+                                    shape = RoundedCornerShape(16.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                     colors = if (isSelected) {
                                         CardDefaults.cardColors(
                                             containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -227,7 +279,10 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
                                         )
                                     }
                                 ) {
-                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier.fillMaxSize(),
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
                                         Text(
                                             text = nodeName,
                                             modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),

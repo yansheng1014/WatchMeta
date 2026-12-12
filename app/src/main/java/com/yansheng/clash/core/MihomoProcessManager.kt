@@ -13,6 +13,7 @@ class MihomoProcessManager(private val context: Context) {
     companion object {
         private const val TAG = "MihomoProcessManager"
         private const val CORE_LIB_NAME = "libmihomo.so"
+        private const val ANDROID_CA_DIRS = "/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts"
     }
 
     @Volatile
@@ -40,6 +41,7 @@ class MihomoProcessManager(private val context: Context) {
             pb.redirectErrorStream(true)
             pb.environment()["GOMEMLIMIT"] = "48MiB"
             pb.environment()["GOGC"] = "30"
+            pb.environment()["SSL_CERT_DIR"] = ANDROID_CA_DIRS
             val p = pb.start()
             val output = BufferedReader(InputStreamReader(p.inputStream)).use { it.readText() }
             val finished = p.waitFor(10, TimeUnit.SECONDS)
@@ -93,7 +95,9 @@ class MihomoProcessManager(private val context: Context) {
             val env = pb.environment()
             env["GOMEMLIMIT"] = "${memLimitMb.coerceIn(24, 128)}MiB"
             env["GOGC"] = "30"
-            env["GOMAXPROCS"] = "2"
+            env["GOMAXPROCS"] = "4"
+            // 关键：Go linux 二进制在 Android 上必须指定系统 CA 目录，否则 DoH / TLS 节点 / HTTPS 测速全部 x509 失败
+            env["SSL_CERT_DIR"] = ANDROID_CA_DIRS
 
             val proc = pb.start()
             process = proc

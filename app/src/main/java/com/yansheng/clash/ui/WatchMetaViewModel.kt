@@ -131,24 +131,27 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
             _isTestingDelay.value = true
             try {
                 val api = MihomoApiClient(_settings.value.controllerPort)
-                val url = _settings.value.latencyTestUrl
-                val groupResult = api.testGroupDelay(groupName, url, timeoutMs = 5000)
+                // 使用 Clash Meta 标准极速 HTTP 204 测速地址，避免额外 TLS 握手拖慢手表测速
+                val url = "http://www.gstatic.com/generate_204"
+                val groupResult = api.testGroupDelay(groupName, url, timeoutMs = 3000)
                 if (groupResult.isSuccess) {
                     val delays = groupResult.getOrThrow()
                     group.all.forEach { nodeName ->
                         WatchMetaStateHolder.updateNodeDelay(nodeName, delays[nodeName] ?: 0)
                     }
+                    val okCount = delays.values.count { it > 0 }
+                    _toastMessage.value = "测速完成 ($okCount/${group.all.size} 可用)"
                 } else {
-                    group.all.chunked(6).forEach { batch ->
+                    group.all.chunked(8).forEach { batch ->
                         batch.map { nodeName ->
                             async {
-                                val delay = api.testDelay(nodeName, url)
+                                val delay = api.testDelay(nodeName, url, timeoutMs = 3000)
                                 WatchMetaStateHolder.updateNodeDelay(nodeName, delay)
                             }
                         }.awaitAll()
                     }
+                    _toastMessage.value = "测速完成"
                 }
-                _toastMessage.value = "测速完成"
             } finally {
                 _isTestingDelay.value = false
             }
@@ -239,6 +242,26 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
                 .onFailure {
                     _toastMessage.value = it.message ?: "订阅导入失败"
                 }
+        }
+    }
+
+    fun updateAllSubscriptions() {
+        val subs = _profiles.value.filter { !it.subscriptionUrl.isNullOrBlank() }
+        if (subs.isEmpty()) {
+            _toastMessage.value = "暂无订阅链接配置（本地 YAML 需重新导入）"
+            return
+        }
+        viewModelScope.launch {
+            _toastMessage.value = "正在更新 ${subs.size} 个订阅..."
+            var ok = 0
+            subs.forEach { p ->
+                if (configRepo.updateSubscription(p.id).isSuccess) ok++
+            }
+            refreshLocalState()
+            if (ok > 0 && runtime.value.state == ProxyState.RUNNING) {
+                ProxyForegroundService.reloadProxy(app)
+            }
+            _toastMessage.value = "订阅更新完成 ($ok/${subs.size})"
         }
     }
 

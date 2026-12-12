@@ -280,8 +280,24 @@ fun ProfilesScreen(
                         .transformedHeight(this, transformationSpec),
                     transformation = SurfaceTransformation(transformationSpec)
                 ) {
-                    Text("导入方式")
+                    Text("导入与更新")
                 }
+            }
+
+            item {
+                FilledTonalButton(
+                    onClick = { viewModel.updateAllSubscriptions() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec),
+                    transformation = SurfaceTransformation(transformationSpec),
+                    icon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                    label = { Text("更新全部订阅") },
+                    secondaryLabel = {
+                        val subCount = profiles.count { !it.subscriptionUrl.isNullOrBlank() }
+                        Text(if (subCount > 0) "拉取 $subCount 个订阅最新节点" else "需先通过订阅链接导入")
+                    }
+                )
             }
 
             item {

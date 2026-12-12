@@ -37,7 +37,14 @@ class MihomoApiClient(private val controllerPort: Int = 9090) {
     private val client = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
         .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .build()
+
+    // 整组并发测速专用客户端：允许更长读取超时，避免大节点组被提前掐断
+    private val delayClient = OkHttpClient.Builder()
+        .proxy(Proxy.NO_PROXY)
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
     private val wsClient = OkHttpClient.Builder()
@@ -148,7 +155,7 @@ class MihomoApiClient(private val controllerPort: Int = 9090) {
     suspend fun testGroupDelay(
         groupName: String,
         testUrl: String,
-        timeoutMs: Int = 5000
+        timeoutMs: Int = 3000
     ): Result<Map<String, Int>> = withContext(Dispatchers.IO) {
         runCatching {
             val encodedGroup = URLEncoder.encode(groupName, "UTF-8").replace("+", "%20")
@@ -157,7 +164,7 @@ class MihomoApiClient(private val controllerPort: Int = 9090) {
                 .url("$baseUrl/group/$encodedGroup/delay?timeout=$timeoutMs&url=$encodedUrl")
                 .get()
                 .build()
-            val body = client.newCall(req).execute().use { resp ->
+            val body = delayClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
                 resp.body?.string().orEmpty()
             }
