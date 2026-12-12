@@ -71,7 +71,7 @@ fun HomeScreen(
 
     ScreenScaffold(
         scrollState = listState,
-        contentPadding = PaddingValues(top = 42.dp, bottom = 68.dp, start = 12.dp, end = 12.dp),
+        contentPadding = PaddingValues(top = 52.dp, bottom = 96.dp, start = 12.dp, end = 12.dp),
         edgeButton = {
             EdgeButton(
                 onClick = {

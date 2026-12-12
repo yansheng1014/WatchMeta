@@ -282,15 +282,37 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun importLocalFile(file: java.io.File, onSuccess: () -> Unit = {}) {
+    fun bindSubscriptionUrl(profileId: String, url: String) {
+        viewModelScope.launch {
+            _toastMessage.value = "正在绑定并拉取订阅..."
+            configRepo.bindSubscriptionUrl(profileId, url)
+                .onSuccess {
+                    refreshLocalState()
+                    if (runtime.value.state == ProxyState.RUNNING && _settings.value.activeProfileId == profileId) {
+                        ProxyForegroundService.reloadProxy(app)
+                    }
+                    _toastMessage.value = "已绑定并更新: ${it.name}"
+                }
+                .onFailure {
+                    _toastMessage.value = it.message ?: "绑定订阅失败"
+                }
+        }
+    }
+
+    fun importLocalFile(file: java.io.File, replaceProfileId: String? = null, onSuccess: () -> Unit = {}) {
         viewModelScope.launch {
             runCatching {
                 val content = file.readText(Charsets.UTF_8)
                 val name = file.name.replace(Regex("\\.(yaml|yml|txt)$", RegexOption.IGNORE_CASE), "")
-                configRepo.importFromYamlContent(name, content).getOrThrow()
+                configRepo.importFromYamlContent(name, content, existingId = replaceProfileId).getOrThrow()
             }.onSuccess {
                 refreshLocalState()
-                _toastMessage.value = "已导入: ${it.name}"
+                if (replaceProfileId != null && runtime.value.state == ProxyState.RUNNING &&
+                    _settings.value.activeProfileId == replaceProfileId
+                ) {
+                    ProxyForegroundService.reloadProxy(app)
+                }
+                _toastMessage.value = if (replaceProfileId != null) "已覆盖更新: ${it.name}" else "已导入: ${it.name}"
                 onSuccess()
             }.onFailure {
                 _toastMessage.value = it.message ?: "文件导入失败"

@@ -188,21 +188,26 @@ class ConfigRepository(private val context: Context) {
         return importFromSubscriptionUrl(target.name, url, existingId = target.id)
     }
 
-    suspend fun importFromYamlContent(name: String, yamlContent: String): Result<ProxyProfile> =
+    suspend fun importFromYamlContent(
+        name: String,
+        yamlContent: String,
+        existingId: String? = null
+    ): Result<ProxyProfile> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val cleaned = yamlContent.removePrefix("\uFEFF")
                 validateLooksLikeClashYaml(cleaned)
-                val id = "file_" + UUID.randomUUID().toString().take(8)
+                val id = existingId ?: ("file_" + UUID.randomUUID().toString().take(8))
                 val fileName = "$id.yaml"
                 File(profilesDir, fileName).writeText(cleaned, Charsets.UTF_8)
 
-                val finalName = name.trim().ifBlank { "配置 ${id.takeLast(4)}" }
+                val old = existingId?.let { eid -> getProfiles().firstOrNull { it.id == eid } }
+                val finalName = name.trim().ifBlank { old?.name ?: "配置 ${id.takeLast(4)}" }
                 val profile = ProxyProfile(
                     id = id,
                     name = finalName,
-                    sourceType = ProfileSourceType.LOCAL_FILE,
-                    subscriptionUrl = null,
+                    sourceType = old?.sourceType ?: ProfileSourceType.LOCAL_FILE,
+                    subscriptionUrl = old?.subscriptionUrl,
                     fileName = fileName,
                     updatedAt = System.currentTimeMillis()
                 )
@@ -211,6 +216,12 @@ class ConfigRepository(private val context: Context) {
                 profile
             }
         }
+
+    suspend fun bindSubscriptionUrl(profileId: String, url: String): Result<ProxyProfile> {
+        val target = getProfiles().firstOrNull { it.id == profileId }
+            ?: return Result.failure(IllegalArgumentException("配置不存在"))
+        return importFromSubscriptionUrl(target.name, url, existingId = target.id)
+    }
 
     suspend fun importFromUri(uri: Uri, fallbackName: String = "本地配置"): Result<ProxyProfile> =
         withContext(Dispatchers.IO) {

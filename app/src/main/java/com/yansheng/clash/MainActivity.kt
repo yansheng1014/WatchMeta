@@ -16,9 +16,11 @@ import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import com.yansheng.clash.ui.WatchMetaViewModel
-import com.yansheng.clash.ui.screens.AboutDisclaimerScreen
+import com.yansheng.clash.ui.screens.AboutScreen
 import com.yansheng.clash.ui.screens.FileBrowserScreen
+import com.yansheng.clash.ui.screens.FirstLaunchDisclaimerScreen
 import com.yansheng.clash.ui.screens.HomeScreen
+import com.yansheng.clash.ui.screens.LegalDocScreen
 import com.yansheng.clash.ui.screens.ModeScreen
 import com.yansheng.clash.ui.screens.MonitorScreen
 import com.yansheng.clash.ui.screens.ProfilesScreen
@@ -56,8 +58,7 @@ class MainActivity : ComponentActivity() {
 
                 AppScaffold {
                     if (!settings.disclaimerAccepted) {
-                        AboutDisclaimerScreen(
-                            requireAccept = true,
+                        FirstLaunchDisclaimerScreen(
                             onAccept = { viewModel.acceptDisclaimer() }
                         )
                     } else {
@@ -82,12 +83,18 @@ class MainActivity : ComponentActivity() {
                             composable(ROUTE_PROFILES) {
                                 ProfilesScreen(
                                     viewModel = viewModel,
-                                    onOpenFileBrowser = { navController.navigate(ROUTE_FILE_BROWSER) }
+                                    onOpenFileBrowser = { replaceId ->
+                                        val arg = replaceId ?: "new"
+                                        navController.navigate("$ROUTE_FILE_BROWSER/$arg")
+                                    }
                                 )
                             }
-                            composable(ROUTE_FILE_BROWSER) {
+                            composable("$ROUTE_FILE_BROWSER/{replaceId}") { entry ->
+                                val raw = entry.arguments?.getString("replaceId")
+                                val replaceId = if (raw.isNullOrBlank() || raw == "new") null else raw
                                 FileBrowserScreen(
                                     viewModel = viewModel,
+                                    replaceProfileId = replaceId,
                                     onImportedBack = { navController.popBackStack() }
                                 )
                             }
@@ -110,7 +117,15 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                             composable(ROUTE_ABOUT) {
-                                AboutDisclaimerScreen(requireAccept = false)
+                                AboutScreen(
+                                    onOpenLicense = { navController.navigate("$ROUTE_LEGAL/license") },
+                                    onOpenPrivacy = { navController.navigate("$ROUTE_LEGAL/privacy") },
+                                    onOpenDisclaimer = { navController.navigate("$ROUTE_LEGAL/disclaimer") }
+                                )
+                            }
+                            composable("$ROUTE_LEGAL/{docType}") { entry ->
+                                val docType = entry.arguments?.getString("docType") ?: "disclaimer"
+                                LegalDocScreen(docType = docType)
                             }
                         }
                     }
@@ -134,5 +149,6 @@ class MainActivity : ComponentActivity() {
         private const val ROUTE_MONITOR = "monitor"
         private const val ROUTE_SETTINGS = "settings"
         private const val ROUTE_ABOUT = "about"
+        private const val ROUTE_LEGAL = "legal"
     }
 }

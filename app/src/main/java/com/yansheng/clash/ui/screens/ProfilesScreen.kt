@@ -64,7 +64,7 @@ import com.yansheng.clash.ui.WatchMetaViewModel
 @Composable
 fun ProfilesScreen(
     viewModel: WatchMetaViewModel,
-    onOpenFileBrowser: () -> Unit
+    onOpenFileBrowser: (replaceProfileId: String?) -> Unit
 ) {
     val profiles by viewModel.profiles.collectAsState()
     val settings by viewModel.settings.collectAsState()
@@ -75,12 +75,12 @@ fun ProfilesScreen(
     val haptic = LocalHapticFeedback.current
 
     var actionProfile by remember { mutableStateOf<ProxyProfile?>(null) }
+    var bindUrlTargetId by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(Unit) {
         onDispose { viewModel.stopLanImportServer() }
     }
 
-    // 开启局域网扫码导入时，自动平滑滚动并居中定位到二维码卡片
     LaunchedEffect(lanUrl) {
         if (lanUrl != null) {
             listState.animateScrollToItem(index = 1)
@@ -92,14 +92,20 @@ fun ProfilesScreen(
     ) { result ->
         val input = result.data?.let { RemoteInput.getResultsFromIntent(it) }
             ?.getCharSequence("sub_url")?.toString().orEmpty()
+        val bindId = bindUrlTargetId
+        bindUrlTargetId = null
         if (input.isNotBlank()) {
-            viewModel.importSubscriptionUrl(name = "订阅配置", url = input)
+            if (bindId != null) {
+                viewModel.bindSubscriptionUrl(bindId, input)
+            } else {
+                viewModel.importSubscriptionUrl(name = "订阅配置", url = input)
+            }
         }
     }
 
     ScreenScaffold(
         scrollState = listState,
-        contentPadding = PaddingValues(top = 42.dp, bottom = 68.dp, start = 12.dp, end = 12.dp),
+        contentPadding = PaddingValues(top = 52.dp, bottom = 96.dp, start = 12.dp, end = 12.dp),
         edgeButton = {
             EdgeButton(
                 onClick = {
@@ -302,7 +308,7 @@ fun ProfilesScreen(
 
             item {
                 FilledTonalButton(
-                    onClick = onOpenFileBrowser,
+                    onClick = { onOpenFileBrowser(null) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .transformedHeight(this, transformationSpec),
@@ -380,7 +386,7 @@ fun ProfilesScreen(
             }
         }
     ) {
-        if (target?.sourceType == ProfileSourceType.SUBSCRIPTION) {
+        if (target?.sourceType == ProfileSourceType.SUBSCRIPTION && !target.subscriptionUrl.isNullOrBlank()) {
             item {
                 FilledTonalButton(
                     onClick = {
@@ -389,7 +395,43 @@ fun ProfilesScreen(
                     },
                     modifier = Modifier.fillMaxWidth(),
                     icon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
-                    label = { Text("更新订阅") }
+                    label = { Text("联网更新订阅") }
+                )
+            }
+        } else if (target != null) {
+            item {
+                FilledTonalButton(
+                    onClick = {
+                        val id = target.id
+                        actionProfile = null
+                        onOpenFileBrowser(id)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
+                    label = { Text("覆盖更新文件") }
+                )
+            }
+            item {
+                FilledTonalButton(
+                    onClick = {
+                        bindUrlTargetId = target.id
+                        actionProfile = null
+                        val intent = Intent("android.support.wearable.input.action.REMOTE_INPUT").apply {
+                            putExtra(
+                                "android.support.wearable.input.extra.REMOTE_INPUTS",
+                                arrayOf(
+                                    RemoteInput.Builder("sub_url")
+                                        .setLabel("绑定订阅链接以支持自动更新")
+                                        .build()
+                                )
+                            )
+                        }
+                        runCatching { urlInputLauncher.launch(intent) }
+                            .onFailure { viewModel.startLanImportServer() }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = { Icon(Icons.Rounded.Link, contentDescription = null) },
+                    label = { Text("绑定订阅链接") }
                 )
             }
         }

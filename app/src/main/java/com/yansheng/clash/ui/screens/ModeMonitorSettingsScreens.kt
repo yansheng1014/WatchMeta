@@ -54,7 +54,7 @@ fun ModeScreen(
 
     ScreenScaffold(
         scrollState = listState,
-        contentPadding = PaddingValues(top = 42.dp, bottom = 40.dp, start = 12.dp, end = 12.dp)
+        contentPadding = PaddingValues(top = 52.dp, bottom = 84.dp, start = 12.dp, end = 12.dp)
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
@@ -173,7 +173,7 @@ fun RulesScreen(viewModel: WatchMetaViewModel) {
 
     ScreenScaffold(
         scrollState = listState,
-        contentPadding = PaddingValues(top = 42.dp, bottom = 40.dp, start = 12.dp, end = 12.dp)
+        contentPadding = PaddingValues(top = 52.dp, bottom = 84.dp, start = 12.dp, end = 12.dp)
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
@@ -240,7 +240,7 @@ fun MonitorScreen(viewModel: WatchMetaViewModel) {
 
     ScreenScaffold(
         scrollState = listState,
-        contentPadding = PaddingValues(top = 42.dp, bottom = 68.dp, start = 12.dp, end = 12.dp),
+        contentPadding = PaddingValues(top = 52.dp, bottom = 96.dp, start = 12.dp, end = 12.dp),
         edgeButton = {
             EdgeButton(onClick = { viewModel.reloadProxy() }) {
                 Text("重载内核")
@@ -344,7 +344,7 @@ fun SettingsScreen(
 
     ScreenScaffold(
         scrollState = listState,
-        contentPadding = PaddingValues(top = 42.dp, bottom = 40.dp, start = 12.dp, end = 12.dp)
+        contentPadding = PaddingValues(top = 52.dp, bottom = 84.dp, start = 12.dp, end = 12.dp)
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,

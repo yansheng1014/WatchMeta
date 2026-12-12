@@ -200,6 +200,8 @@ class ProxyForegroundService : Service() {
                 "本地代理已开启 (127.0.0.1:${settings.mixedPort})"
             }
             WatchMetaStateHolder.updateState(ProxyState.RUNNING, modeLabel, systemProxyActive = globalEnabled)
+            // 立即更新前台通知栏，避免停留在“正在启动/正在重载配置...”
+            updateNotification("${profile.name} · ${formatMode(settings.mode)}", isRunning = true)
 
             refreshProxiesAndNotify()
             if (screenInteractive) {
@@ -270,7 +272,7 @@ class ProxyForegroundService : Service() {
                 val downText = formatSpeed(snap.traffic.downBytesPerSec)
                 val sub = "${snap.currentNode} · ↑$upText ↓$downText"
                 updateNotification(sub, isRunning = true)
-                delay(3000L)
+                delay(5000L)
             }
         }
     }
@@ -335,8 +337,13 @@ class ProxyForegroundService : Service() {
     }
 
     private fun updateNotification(contentText: String, isRunning: Boolean) {
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(NOTIFICATION_ID, buildNotification(contentText, isRunning))
+        val notif = buildNotification(contentText, isRunning)
+        runCatching {
+            startForeground(NOTIFICATION_ID, notif)
+        }.onFailure {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.notify(NOTIFICATION_ID, notif)
+        }
     }
 
     private fun requestTileRefresh() {

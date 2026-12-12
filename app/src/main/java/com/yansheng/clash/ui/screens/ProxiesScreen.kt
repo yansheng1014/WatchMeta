@@ -75,7 +75,7 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
 
     ScreenScaffold(
         scrollState = listState,
-        contentPadding = PaddingValues(top = 42.dp, bottom = 44.dp, start = 10.dp, end = 10.dp)
+        contentPadding = PaddingValues(top = 52.dp, bottom = 84.dp, start = 10.dp, end = 10.dp)
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
