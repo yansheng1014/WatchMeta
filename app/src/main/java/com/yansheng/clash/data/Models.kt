@@ -29,7 +29,8 @@ data class AppSettings(
     val memLimitMb: Int = 48,
     val activeProfileId: String = "",
     val latencyTestUrl: String = "https://www.gstatic.com/generate_204",
-    val proxyListTwoColumn: Boolean = false
+    val proxyListTwoColumn: Boolean = false,
+    val disclaimerAccepted: Boolean = false
 )
 
 data class RuleInfo(

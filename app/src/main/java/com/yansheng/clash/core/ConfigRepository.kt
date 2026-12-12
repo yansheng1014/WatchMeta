@@ -51,10 +51,12 @@ class ConfigRepository(private val context: Context) {
      */
     fun ensureBundledGeoAssets() {
         runCatching {
+            val savedVer = prefs.getInt(KEY_GEO_ASSETS_VER, 0)
+            val forceRefresh = savedVer < com.yansheng.clash.BuildConfig.VERSION_CODE
             val assetFiles = context.assets.list("mihomo") ?: return
             for (name in assetFiles) {
                 val target = File(mihomoHomeDir, name)
-                if (!target.exists() || target.length() == 0L) {
+                if (forceRefresh || !target.exists() || target.length() == 0L) {
                     context.assets.open("mihomo/$name").use { input ->
                         target.outputStream().use { output ->
                             input.copyTo(output)
@@ -62,6 +64,9 @@ class ConfigRepository(private val context: Context) {
                     }
                     Log.i(TAG, "Extracted bundled geo asset: $name (${target.length()} bytes)")
                 }
+            }
+            if (forceRefresh) {
+                prefs.edit().putInt(KEY_GEO_ASSETS_VER, com.yansheng.clash.BuildConfig.VERSION_CODE).apply()
             }
         }.onFailure {
             Log.w(TAG, "Failed extracting bundled geo assets", it)
@@ -306,6 +311,7 @@ class ConfigRepository(private val context: Context) {
         private const val TAG = "ConfigRepository"
         private const val KEY_SETTINGS = "app_settings_json"
         private const val KEY_PROFILES = "proxy_profiles_json"
+        private const val KEY_GEO_ASSETS_VER = "geo_assets_version_code"
         private const val LEGACY_BUILTIN_ID = "builtin_default"
     }
 }

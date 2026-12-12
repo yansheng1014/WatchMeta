@@ -58,6 +58,12 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
         _settings.value = updated
     }
 
+    fun acceptDisclaimer() {
+        val updated = _settings.value.copy(disclaimerAccepted = true)
+        configRepo.saveSettings(updated)
+        _settings.value = updated
+    }
+
     fun loadRules() {
         if (runtime.value.state != ProxyState.RUNNING) {
             _rules.value = emptyList()

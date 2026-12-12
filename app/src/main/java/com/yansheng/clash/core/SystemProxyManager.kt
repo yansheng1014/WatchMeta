@@ -50,22 +50,18 @@ object SystemProxyManager {
 
     /**
      * 安全清除全局 HTTP 代理：
-     * 先写入 ":0" 触发 ConnectivityService 立即刷新缓存，再清空各项键值，
-     * 保证关闭开关或异常退出后手表网络瞬间恢复直连，不留任何残留。
+     * 写回 http_proxy = ":0" 与 port = "0"，确保 Android / Wear OS ConnectivityService
+     * 立即广播直连状态，彻底清除各 App 缓存的代理地址，保证正常网络使用。
      */
     fun clearGlobalProxy(context: Context): Boolean {
         if (!hasPermission(context)) return false
         return try {
             val cr = context.contentResolver
-            Settings.Global.putString(cr, Settings.Global.HTTP_PROXY, ":0")
             Settings.Global.putString(cr, KEY_HOST, "")
             Settings.Global.putString(cr, KEY_PORT, "0")
             Settings.Global.putString(cr, KEY_EXCLUSION, "")
-            Settings.Global.putString(cr, Settings.Global.HTTP_PROXY, null)
-            Settings.Global.putString(cr, KEY_HOST, null)
-            Settings.Global.putString(cr, KEY_PORT, null)
-            Settings.Global.putString(cr, KEY_EXCLUSION, null)
-            Log.i(TAG, "Global HTTP proxy cleared")
+            Settings.Global.putString(cr, Settings.Global.HTTP_PROXY, ":0")
+            Log.i(TAG, "Global HTTP proxy reset to :0")
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to clear global HTTP proxy", e)

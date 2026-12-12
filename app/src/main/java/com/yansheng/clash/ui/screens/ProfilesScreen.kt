@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +78,13 @@ fun ProfilesScreen(
 
     DisposableEffect(Unit) {
         onDispose { viewModel.stopLanImportServer() }
+    }
+
+    // 开启局域网扫码导入时，自动平滑滚动并居中定位到二维码卡片
+    LaunchedEffect(lanUrl) {
+        if (lanUrl != null) {
+            listState.animateScrollToItem(index = 1)
+        }
     }
 
     val urlInputLauncher = rememberLauncherForActivityResult(

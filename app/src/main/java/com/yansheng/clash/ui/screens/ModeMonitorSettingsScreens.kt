@@ -10,8 +10,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Rule
 import androidx.compose.runtime.Composable
@@ -331,7 +331,10 @@ fun MonitorScreen(viewModel: WatchMetaViewModel) {
 }
 
 @Composable
-fun SettingsScreen(viewModel: WatchMetaViewModel) {
+fun SettingsScreen(
+    viewModel: WatchMetaViewModel,
+    onOpenAbout: () -> Unit
+) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsState()
     val snap by viewModel.runtime.collectAsState()
@@ -434,21 +437,14 @@ fun SettingsScreen(viewModel: WatchMetaViewModel) {
 
             item {
                 FilledTonalButton(
-                    onClick = {
-                        runCatching {
-                            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                data = Uri.parse("package:${context.packageName}")
-                            }
-                            context.startActivity(intent)
-                        }
-                    },
+                    onClick = onOpenAbout,
                     modifier = Modifier
                         .fillMaxWidth()
                         .transformedHeight(this, transformationSpec),
                     transformation = SurfaceTransformation(transformationSpec),
-                    icon = { Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null) },
-                    label = { Text("忽略电池优化") },
-                    secondaryLabel = { Text("提升后台保活稳定性") }
+                    icon = { Icon(Icons.Rounded.Info, contentDescription = null) },
+                    label = { Text("关于与免责声明") },
+                    secondaryLabel = { Text("版本信息与隐私条款") }
                 )
             }
         }

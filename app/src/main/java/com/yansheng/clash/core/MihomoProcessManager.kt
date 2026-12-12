@@ -48,19 +48,24 @@ class MihomoProcessManager(private val context: Context) {
                 throw IllegalStateException("配置校验超时")
             }
             val lines = output.lines().map { it.trim() }.filter { it.isNotEmpty() }
-            lines.forEach { onLog("[CHECK] $it") }
+            lines.forEach {
+                Log.w(TAG, "[CHECK] $it")
+                onLog("[CHECK] $it")
+            }
 
             if (p.exitValue() != 0) {
-                val detailLine = lines.firstOrNull {
+                val detailLine = lines.lastOrNull {
                     it.contains("level=fatal", ignoreCase = true) ||
                         it.contains("level=error", ignoreCase = true) ||
-                        it.contains("msg=", ignoreCase = true)
-                } ?: lines.firstOrNull { !it.endsWith("test failed") }
-                ?: lines.lastOrNull()
+                        it.contains("error:", ignoreCase = true)
+                } ?: lines.lastOrNull {
+                    !it.endsWith("test failed") && !it.contains("Start initial configuration")
+                } ?: lines.lastOrNull()
                 ?: "配置校验未通过"
 
                 val extracted = Regex("""msg="([^"]+)"""").find(detailLine)?.groupValues?.getOrNull(1)
                     ?: detailLine
+                Log.e(TAG, "Config test failed: $extracted")
                 throw IllegalStateException(extracted)
             }
             output.trim()

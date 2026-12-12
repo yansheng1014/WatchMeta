@@ -16,6 +16,7 @@ import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import com.yansheng.clash.ui.WatchMetaViewModel
+import com.yansheng.clash.ui.screens.AboutDisclaimerScreen
 import com.yansheng.clash.ui.screens.FileBrowserScreen
 import com.yansheng.clash.ui.screens.HomeScreen
 import com.yansheng.clash.ui.screens.ModeScreen
@@ -44,6 +45,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             WatchMetaTheme {
                 val toast by viewModel.toastMessage.collectAsState()
+                val settings by viewModel.settings.collectAsState()
+
                 LaunchedEffect(toast) {
                     if (!toast.isNullOrBlank()) {
                         Toast.makeText(this@MainActivity, toast, Toast.LENGTH_SHORT).show()
@@ -51,51 +54,64 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val navController = rememberSwipeDismissableNavController()
                 AppScaffold {
-                    SwipeDismissableNavHost(
-                        navController = navController,
-                        startDestination = ROUTE_HOME
-                    ) {
-                        composable(ROUTE_HOME) {
-                            HomeScreen(
-                                viewModel = viewModel,
-                                onOpenProxies = { navController.navigate(ROUTE_PROXIES) },
-                                onOpenProfiles = { navController.navigate(ROUTE_PROFILES) },
-                                onOpenMode = { navController.navigate(ROUTE_MODE) },
-                                onOpenMonitor = { navController.navigate(ROUTE_MONITOR) },
-                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
-                            )
-                        }
-                        composable(ROUTE_PROXIES) {
-                            ProxiesScreen(viewModel = viewModel)
-                        }
-                        composable(ROUTE_PROFILES) {
-                            ProfilesScreen(
-                                viewModel = viewModel,
-                                onOpenFileBrowser = { navController.navigate(ROUTE_FILE_BROWSER) }
-                            )
-                        }
-                        composable(ROUTE_FILE_BROWSER) {
-                            FileBrowserScreen(
-                                viewModel = viewModel,
-                                onImportedBack = { navController.popBackStack() }
-                            )
-                        }
-                        composable(ROUTE_MODE) {
-                            ModeScreen(
-                                viewModel = viewModel,
-                                onOpenRules = { navController.navigate(ROUTE_RULES) }
-                            )
-                        }
-                        composable(ROUTE_RULES) {
-                            RulesScreen(viewModel = viewModel)
-                        }
-                        composable(ROUTE_MONITOR) {
-                            MonitorScreen(viewModel = viewModel)
-                        }
-                        composable(ROUTE_SETTINGS) {
-                            SettingsScreen(viewModel = viewModel)
+                    if (!settings.disclaimerAccepted) {
+                        AboutDisclaimerScreen(
+                            requireAccept = true,
+                            onAccept = { viewModel.acceptDisclaimer() }
+                        )
+                    } else {
+                        val navController = rememberSwipeDismissableNavController()
+                        SwipeDismissableNavHost(
+                            navController = navController,
+                            startDestination = ROUTE_HOME
+                        ) {
+                            composable(ROUTE_HOME) {
+                                HomeScreen(
+                                    viewModel = viewModel,
+                                    onOpenProxies = { navController.navigate(ROUTE_PROXIES) },
+                                    onOpenProfiles = { navController.navigate(ROUTE_PROFILES) },
+                                    onOpenMode = { navController.navigate(ROUTE_MODE) },
+                                    onOpenMonitor = { navController.navigate(ROUTE_MONITOR) },
+                                    onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
+                                )
+                            }
+                            composable(ROUTE_PROXIES) {
+                                ProxiesScreen(viewModel = viewModel)
+                            }
+                            composable(ROUTE_PROFILES) {
+                                ProfilesScreen(
+                                    viewModel = viewModel,
+                                    onOpenFileBrowser = { navController.navigate(ROUTE_FILE_BROWSER) }
+                                )
+                            }
+                            composable(ROUTE_FILE_BROWSER) {
+                                FileBrowserScreen(
+                                    viewModel = viewModel,
+                                    onImportedBack = { navController.popBackStack() }
+                                )
+                            }
+                            composable(ROUTE_MODE) {
+                                ModeScreen(
+                                    viewModel = viewModel,
+                                    onOpenRules = { navController.navigate(ROUTE_RULES) }
+                                )
+                            }
+                            composable(ROUTE_RULES) {
+                                RulesScreen(viewModel = viewModel)
+                            }
+                            composable(ROUTE_MONITOR) {
+                                MonitorScreen(viewModel = viewModel)
+                            }
+                            composable(ROUTE_SETTINGS) {
+                                SettingsScreen(
+                                    viewModel = viewModel,
+                                    onOpenAbout = { navController.navigate(ROUTE_ABOUT) }
+                                )
+                            }
+                            composable(ROUTE_ABOUT) {
+                                AboutDisclaimerScreen(requireAccept = false)
+                            }
                         }
                     }
                 }
@@ -117,5 +133,6 @@ class MainActivity : ComponentActivity() {
         private const val ROUTE_RULES = "rules"
         private const val ROUTE_MONITOR = "monitor"
         private const val ROUTE_SETTINGS = "settings"
+        private const val ROUTE_ABOUT = "about"
     }
 }
