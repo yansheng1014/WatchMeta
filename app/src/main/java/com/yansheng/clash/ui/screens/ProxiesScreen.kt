@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -59,8 +60,14 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
     val transformationSpec = rememberTransformationSpec()
     val haptic = LocalHapticFeedback.current
 
-    var selectedGroupIndex by remember { mutableIntStateOf(0) }
+    var selectedGroupIndex by remember(snap.activeProfileName) { mutableIntStateOf(0) }
     var sortByDelay by remember { mutableStateOf(false) }
+
+    LaunchedEffect(snap.state, snap.activeProfileName) {
+        if (snap.state == ProxyState.RUNNING) {
+            viewModel.refreshProxiesFromCore()
+        }
+    }
 
     val groups = snap.groups
     val activeGroup = groups.getOrNull(selectedGroupIndex.coerceIn(0, (groups.size - 1).coerceAtLeast(0)))

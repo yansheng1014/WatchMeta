@@ -34,12 +34,18 @@ class ConfigRepository(private val context: Context) {
     val profilesDir: File = File(context.filesDir, "profiles").apply { mkdirs() }
     val runtimeConfigFile: File = File(mihomoHomeDir, "config.yaml")
 
-    private val httpClient = OkHttpClient.Builder()
-        .proxy(Proxy.NO_PROXY)
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+    private fun buildSubClient(useLocalProxy: Boolean, mixedPort: Int): OkHttpClient {
+        val builder = OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .followRedirects(true)
+        if (useLocalProxy) {
+            builder.proxy(Proxy(Proxy.Type.HTTP, java.net.InetSocketAddress("127.0.0.1", mixedPort)))
+        } else {
+            builder.proxy(Proxy.NO_PROXY)
+        }
+        return builder.build()
+    }
 
     init {
         migrateRemoveLegacyBuiltin()
@@ -149,15 +155,33 @@ class ConfigRepository(private val context: Context) {
 
             val req = Request.Builder()
                 .url(trimmedUrl)
-                .header("User-Agent", "clash-verge/v2.0.0 mihomo/1.19")
+                .header("User-Agent", "clash.meta/1.19.35")
                 .build()
 
-            val bodyText = httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    throw IllegalStateException("订阅拉取失败: HTTP ${resp.code}")
+            val settings = getSettings()
+            val proxyRunning = WatchMetaStateHolder.snapshot.value.state == com.yansheng.clash.data.ProxyState.RUNNING
+            val attempts = if (proxyRunning) listOf(true, false) else listOf(false)
+
+            var bodyText = ""
+            var lastError: Throwable? = null
+            for (useProxy in attempts) {
+                val res = runCatching {
+                    buildSubClient(useProxy, settings.mixedPort).newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            throw IllegalStateException("订阅拉取失败: HTTP ${resp.code}")
+                        }
+                        resp.body?.string().orEmpty()
+                    }
                 }
-                resp.body?.string().orEmpty()
-            }.removePrefix("\uFEFF")
+                if (res.isSuccess && res.getOrDefault("").isNotBlank()) {
+                    bodyText = res.getOrThrow().removePrefix("\uFEFF")
+                    lastError = null
+                    break
+                } else {
+                    lastError = res.exceptionOrNull()
+                }
+            }
+            if (lastError != null) throw lastError
 
             validateLooksLikeClashYaml(bodyText)
 

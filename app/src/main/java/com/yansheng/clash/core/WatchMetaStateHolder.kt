@@ -47,6 +47,19 @@ object WatchMetaStateHolder {
         }
     }
 
+    fun clearProxiesForReload(profileName: String) {
+        _snapshot.update {
+            it.copy(
+                activeProfileName = profileName,
+                currentGroup = "",
+                currentNode = "加载中...",
+                currentNodeDelayMs = -1,
+                groups = emptyList(),
+                nodes = emptyMap()
+            )
+        }
+    }
+
     fun updateProxies(groups: List<ProxyGroupInfo>, nodes: Map<String, ProxyNodeInfo>) {
         _snapshot.update { old ->
             val primaryGroup = groups.firstOrNull { it.name == old.currentGroup } ?: groups.firstOrNull()

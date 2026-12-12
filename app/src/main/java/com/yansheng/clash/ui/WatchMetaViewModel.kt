@@ -124,6 +124,16 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun refreshProxiesFromCore() {
+        if (runtime.value.state != ProxyState.RUNNING) return
+        viewModelScope.launch {
+            val api = MihomoApiClient(_settings.value.controllerPort)
+            api.getProxies().onSuccess { (groups, nodes) ->
+                WatchMetaStateHolder.updateProxies(groups, nodes)
+            }
+        }
+    }
+
     fun testGroupDelays(groupName: String) {
         if (_isTestingDelay.value) return
         val group = runtime.value.groups.firstOrNull { it.name == groupName } ?: return
@@ -131,13 +141,17 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
             _isTestingDelay.value = true
             try {
                 val api = MihomoApiClient(_settings.value.controllerPort)
-                // 使用 Clash Meta 标准极速 HTTP 204 测速地址，避免额外 TLS 握手拖慢手表测速
-                val url = "http://www.gstatic.com/generate_204"
-                val groupResult = api.testGroupDelay(groupName, url, timeoutMs = 3000)
+                // 对齐 Clash Meta 标准：使用 Cloudflare 全球 Anycast 204 + 5000ms 超时，降低冷握手误超时
+                val url = "http://cp.cloudflare.com/generate_204"
+                val groupResult = api.testGroupDelay(groupName, url, timeoutMs = 5000)
                 if (groupResult.isSuccess) {
                     val delays = groupResult.getOrThrow()
                     group.all.forEach { nodeName ->
                         WatchMetaStateHolder.updateNodeDelay(nodeName, delays[nodeName] ?: 0)
+                    }
+                    // 测速完同步拉取最新 /proxies，更新嵌套策略组（故障转移/负载均衡）的真实延迟
+                    api.getProxies().onSuccess { (groups, nodes) ->
+                        WatchMetaStateHolder.updateProxies(groups, nodes)
                     }
                     val okCount = delays.values.count { it > 0 }
                     _toastMessage.value = "测速完成 ($okCount/${group.all.size} 可用)"
@@ -145,7 +159,7 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
                     group.all.chunked(8).forEach { batch ->
                         batch.map { nodeName ->
                             async {
-                                val delay = api.testDelay(nodeName, url, timeoutMs = 3000)
+                                val delay = api.testDelay(nodeName, url, timeoutMs = 5000)
                                 WatchMetaStateHolder.updateNodeDelay(nodeName, delay)
                             }
                         }.awaitAll()

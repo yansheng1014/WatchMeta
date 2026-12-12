@@ -117,6 +117,8 @@ class ProxyForegroundService : Service() {
             }
             val hasPerm = SystemProxyManager.hasPermission(this@ProxyForegroundService)
             WatchMetaStateHolder.updatePermission(hasPerm)
+            // 切换/重载配置时立即清空旧订阅节点缓存，避免新旧节点混用或更新不及时
+            WatchMetaStateHolder.clearProxiesForReload(profile.name)
             WatchMetaStateHolder.updateState(ProxyState.STARTING, "正在校验配置...", systemProxyActive = false)
             requestTileRefresh()
 
