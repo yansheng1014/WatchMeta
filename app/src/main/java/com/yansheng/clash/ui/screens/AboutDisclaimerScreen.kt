@@ -45,13 +45,13 @@ fun AboutDisclaimerScreen(
             start = 12.dp,
             end = 12.dp
         ),
-        edgeButton = if (requireAccept) {
-            {
+        edgeButton = {
+            if (requireAccept) {
                 EdgeButton(onClick = onAccept) {
                     Text("同意并继续")
                 }
             }
-        } else null
+        }
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
