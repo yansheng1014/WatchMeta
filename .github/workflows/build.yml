@@ -27,13 +27,17 @@ jobs:
 
       - name: Resolve mihomo version
         id: resolve_tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [ -n "${{ github.event.inputs.mihomo_version }}" ]; then
             TAG="${{ github.event.inputs.mihomo_version }}"
           else
-            TAG=$(curl -s https://api.github.com/repos/MetaCubeX/mihomo/releases/latest | jq -r '.tag_name // empty')
+            TAG=$(curl -sL -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              https://api.github.com/repos/MetaCubeX/mihomo/releases/latest | jq -r '.tag_name // empty')
             if [ -z "$TAG" ] || [ "$TAG" = "null" ]; then
-              TAG="v1.19.2"
+              TAG="v1.19.35"
             fi
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
