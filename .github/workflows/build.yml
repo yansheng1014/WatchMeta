@@ -81,6 +81,17 @@ jobs:
           name: mihomo-jnilibs
           path: app/src/main/jniLibs
 
+      - name: Bundle offline GeoIP/GeoSite databases for China ROM
+        run: |
+          mkdir -p app/src/main/assets/mihomo
+          curl -fL --retry 3 -o app/src/main/assets/mihomo/geoip.metadb \
+            https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip-lite.metadb
+          curl -fL --retry 3 -o app/src/main/assets/mihomo/Country.mmdb \
+            https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country-lite.mmdb
+          curl -fL --retry 3 -o app/src/main/assets/mihomo/geosite.dat \
+            https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite-lite.dat
+          ls -lh app/src/main/assets/mihomo/
+
       - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:

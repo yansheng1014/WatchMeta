@@ -8,13 +8,6 @@ import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * 原生拉起并守护打包在 nativeLibraryDir 下的 libmihomo.so：
- * - 彻底免去每次通过电脑 ADB 手动启进程
- * - 支持启动前配置校验 (-t)
- * - 严格限制 Go 堆内存 (GOMEMLIMIT / GOGC) 适配手表 2GB RAM
- * - 异常退出时实时回调 Watchdog 触发系统代理防断网清理
- */
 class MihomoProcessManager(private val context: Context) {
 
     companion object {
@@ -30,22 +23,17 @@ class MihomoProcessManager(private val context: Context) {
         return File(context.applicationInfo.nativeLibraryDir, CORE_LIB_NAME)
     }
 
-    fun isCorePresent(): Boolean {
-        val bin = getCoreBinary()
-        return bin.exists() && bin.canExecute()
-    }
-
     fun isRunning(): Boolean {
         return process?.isAlive == true
     }
 
     /**
-     * 启动前校验配置文件合法性，避免坏配置导致进程闪退
+     * 启动前校验配置文件，并将完整校验日志写入面板，精准提取真实报错原因（不再只显示末尾的 test failed）。
      */
-    fun testConfig(homeDir: File, configFile: File): Result<String> {
+    fun testConfig(homeDir: File, configFile: File, onLog: (String) -> Unit = {}): Result<String> {
         val bin = getCoreBinary()
         if (!bin.exists()) {
-            return Result.failure(IllegalStateException("未找到内核文件 ${bin.name}，请使用云端 Actions 构建的完整 APK"))
+            return Result.failure(IllegalStateException("未找到内核文件 ${bin.name}"))
         }
         return runCatching {
             val pb = ProcessBuilder(bin.absolutePath, "-t", "-d", homeDir.absolutePath, "-f", configFile.absolutePath)
@@ -54,13 +42,26 @@ class MihomoProcessManager(private val context: Context) {
             pb.environment()["GOGC"] = "30"
             val p = pb.start()
             val output = BufferedReader(InputStreamReader(p.inputStream)).use { it.readText() }
-            val finished = p.waitFor(8, TimeUnit.SECONDS)
+            val finished = p.waitFor(10, TimeUnit.SECONDS)
             if (!finished) {
                 p.destroyForcibly()
                 throw IllegalStateException("配置校验超时")
             }
+            val lines = output.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            lines.forEach { onLog("[CHECK] $it") }
+
             if (p.exitValue() != 0) {
-                throw IllegalStateException("配置校验失败: ${output.lines().lastOrNull { it.isNotBlank() } ?: output}")
+                val detailLine = lines.firstOrNull {
+                    it.contains("level=fatal", ignoreCase = true) ||
+                        it.contains("level=error", ignoreCase = true) ||
+                        it.contains("msg=", ignoreCase = true)
+                } ?: lines.firstOrNull { !it.endsWith("test failed") }
+                ?: lines.lastOrNull()
+                ?: "配置校验未通过"
+
+                val extracted = Regex("""msg="([^"]+)"""").find(detailLine)?.groupValues?.getOrNull(1)
+                    ?: detailLine
+                throw IllegalStateException(extracted)
             }
             output.trim()
         }
@@ -91,9 +92,8 @@ class MihomoProcessManager(private val context: Context) {
 
             val proc = pb.start()
             process = proc
-            Log.i(TAG, "Started mihomo pid=${proc.hashCode()} memLimit=${memLimitMb}MiB")
+            Log.i(TAG, "Started mihomo memLimit=${memLimitMb}MiB")
 
-            // 日志收集与异常退出 Watchdog 线程
             Thread({
                 try {
                     BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
@@ -131,7 +131,6 @@ class MihomoProcessManager(private val context: Context) {
                 p.destroyForcibly()
                 p.waitFor(1000, TimeUnit.MILLISECONDS)
             }
-            Log.i(TAG, "Stopped mihomo process")
         } catch (e: Exception) {
             Log.w(TAG, "Error stopping mihomo", e)
             runCatching { p.destroyForcibly() }

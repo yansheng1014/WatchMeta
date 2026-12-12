@@ -27,7 +27,7 @@ class WatchMetaApp : Application() {
         val profile = configRepository.getActiveProfile()
         WatchMetaStateHolder.resetOnStop(
             hasPermission = SystemProxyManager.hasPermission(this),
-            profileName = profile.name,
+            profileName = profile?.name ?: "未导入配置",
             mode = settings.mode
         )
     }

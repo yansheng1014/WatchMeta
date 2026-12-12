@@ -124,7 +124,7 @@ class MihomoApiClient(private val controllerPort: Int = 9090) {
             }
         }
 
-    suspend fun testDelay(proxyName: String, testUrl: String, timeoutMs: Int = 4000): Int =
+    suspend fun testDelay(proxyName: String, testUrl: String, timeoutMs: Int = 5000): Int =
         withContext(Dispatchers.IO) {
             runCatching {
                 val encodedName = URLEncoder.encode(proxyName, "UTF-8").replace("+", "%20")
@@ -134,12 +134,41 @@ class MihomoApiClient(private val controllerPort: Int = 9090) {
                     .get()
                     .build()
                 client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@runCatching -1
+                    if (!resp.isSuccessful) return@runCatching 0
                     val body = resp.body?.string().orEmpty()
-                    json.parseToJsonElement(body).jsonObject["delay"]?.jsonPrimitive?.intOrNull ?: -1
+                    json.parseToJsonElement(body).jsonObject["delay"]?.jsonPrimitive?.intOrNull ?: 0
                 }
-            }.getOrDefault(-1)
+            }.getOrDefault(0)
         }
+
+    /**
+     * 对齐 Clash Meta 官方组批量测速接口：GET /group/{groupName}/delay
+     * 一次请求并发测速整组节点，大幅降低手表端协程与 Socket 开销。
+     */
+    suspend fun testGroupDelay(
+        groupName: String,
+        testUrl: String,
+        timeoutMs: Int = 5000
+    ): Result<Map<String, Int>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val encodedGroup = URLEncoder.encode(groupName, "UTF-8").replace("+", "%20")
+            val encodedUrl = URLEncoder.encode(testUrl, "UTF-8")
+            val req = Request.Builder()
+                .url("$baseUrl/group/$encodedGroup/delay?timeout=$timeoutMs&url=$encodedUrl")
+                .get()
+                .build()
+            val body = client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                resp.body?.string().orEmpty()
+            }
+            val obj = json.parseToJsonElement(body).jsonObject
+            val map = mutableMapOf<String, Int>()
+            for ((k, v) in obj) {
+                map[k] = v.jsonPrimitive.intOrNull ?: 0
+            }
+            map
+        }
+    }
 
     suspend fun patchMode(mode: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
@@ -174,6 +203,25 @@ class MihomoApiClient(private val controllerPort: Int = 9090) {
                 json.parseToJsonElement(body).jsonObject["connections"]?.jsonArray?.size ?: 0
             }
         }.getOrDefault(0)
+    }
+
+    suspend fun getRules(): Result<List<com.yansheng.clash.data.RuleInfo>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder().url("$baseUrl/rules").get().build()
+            val body = client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                resp.body?.string().orEmpty()
+            }
+            val arr = json.parseToJsonElement(body).jsonObject["rules"]?.jsonArray ?: return@runCatching emptyList()
+            arr.mapNotNull { elem ->
+                val obj = elem.jsonObject
+                com.yansheng.clash.data.RuleInfo(
+                    type = obj["type"]?.jsonPrimitive?.content.orEmpty(),
+                    payload = obj["payload"]?.jsonPrimitive?.content.orEmpty(),
+                    proxy = obj["proxy"]?.jsonPrimitive?.content.orEmpty()
+                )
+            }
+        }
     }
 
     fun openTrafficWebSocket(onTraffic: (up: Long, down: Long) -> Unit): WebSocket {

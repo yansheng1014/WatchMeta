@@ -17,6 +17,14 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- 内置文件管理器读取手表本地 .yaml 配置文件权限 -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+
     <!-- 国行手表免 VPN 核心权限：通过 ADB/无线调试一次授予，重启持久有效 -->
     <uses-permission
         android:name="android.permission.WRITE_SECURE_SETTINGS"

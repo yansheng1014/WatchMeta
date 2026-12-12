@@ -1,5 +1,6 @@
 package com.yansheng.clash.ui.screens
 
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,18 +22,25 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.Card
+import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import com.yansheng.clash.data.ProxyState
 import com.yansheng.clash.service.ProxyForegroundService
 import com.yansheng.clash.ui.WatchMetaViewModel
@@ -48,6 +56,8 @@ fun HomeScreen(
 ) {
     val snap by viewModel.runtime.collectAsState()
     val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
+    val haptic = LocalHapticFeedback.current
 
     val isRunning = snap.state == ProxyState.RUNNING
     val isBusy = snap.state == ProxyState.STARTING || snap.state == ProxyState.STOPPING
@@ -61,9 +71,15 @@ fun HomeScreen(
 
     ScreenScaffold(
         scrollState = listState,
+        contentPadding = PaddingValues(top = 42.dp, bottom = 68.dp, start = 12.dp, end = 12.dp),
         edgeButton = {
             EdgeButton(
-                onClick = { if (!isBusy) viewModel.toggleProxy() },
+                onClick = {
+                    if (!isBusy) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        viewModel.toggleProxy()
+                    }
+                },
                 colors = if (isRunning) {
                     ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.errorContainer,
@@ -96,18 +112,23 @@ fun HomeScreen(
                 }
             }
         }
-    ) {
+    ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 28.dp, bottom = 58.dp, start = 10.dp, end = 10.dp),
+            contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // 状态与实时速率卡片
             item {
                 Card(
                     onClick = onOpenMonitor,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec),
+                    transformation = SurfaceTransformation(transformationSpec),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                    )
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -123,30 +144,29 @@ fun HomeScreen(
                             },
                             color = statusDotColor,
                             style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            maxLines = 1
                         )
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(3.dp))
                         if (isRunning) {
                             val up = ProxyForegroundService.formatSpeed(snap.traffic.upBytesPerSec)
                             val down = ProxyForegroundService.formatSpeed(snap.traffic.downBytesPerSec)
                             Text(
-                                text = "↑ $up/s   ↓ $down/s",
+                                text = "↑ $up/s  ↓ $down/s",
                                 color = MaterialTheme.colorScheme.primary,
                                 style = MaterialTheme.typography.labelMedium
                             )
                             Text(
-                                text = if (snap.systemProxyActive) "系统全局代理已接管" else "仅本地端口 :7890",
+                                text = if (snap.systemProxyActive) "系统全局代理已接管" else "本地混合端口 :7890",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodyExtraSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                maxLines = 1
                             )
                         } else {
                             Text(
                                 text = snap.statusMessage,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodyExtraSmall,
+                                textAlign = TextAlign.Center,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -155,18 +175,20 @@ fun HomeScreen(
                 }
             }
 
-            // 节点与测速入口
             item {
-                val delayLabel = if (snap.currentNodeDelayMs > 0) "${snap.currentNodeDelayMs}ms" else "点击选择"
+                val delayLabel = if (snap.currentNodeDelayMs > 0) "${snap.currentNodeDelayMs}ms" else "选择与测速"
                 FilledTonalButton(
                     onClick = onOpenProxies,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec),
+                    transformation = SurfaceTransformation(transformationSpec),
                     icon = { Icon(Icons.Rounded.Public, contentDescription = null) },
                     label = {
                         Text(
                             text = if (isRunning) snap.currentNode else "代理节点",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                            maxLines = 1
                         )
                     },
                     secondaryLabel = {
@@ -179,41 +201,47 @@ fun HomeScreen(
                 )
             }
 
-            // 配置与订阅导入入口
             item {
                 FilledTonalButton(
                     onClick = onOpenProfiles,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec),
+                    transformation = SurfaceTransformation(transformationSpec),
                     icon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null) },
                     label = { Text("配置与订阅") },
                     secondaryLabel = {
                         Text(
                             text = snap.activeProfileName,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                            maxLines = 1
                         )
                     }
                 )
             }
 
-            // 分流模式与代理接管策略
             item {
                 FilledTonalButton(
                     onClick = onOpenMode,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec),
+                    transformation = SurfaceTransformation(transformationSpec),
                     icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
-                    label = { Text("模式与接管") },
+                    label = { Text("模式与分流") },
                     secondaryLabel = {
                         Text(if (snap.hasSecureSettingsPermission) "全局代理已授权" else "需一次性授权")
                     }
                 )
             }
 
-            // 实时监控与内核日志
             item {
                 FilledTonalButton(
                     onClick = onOpenMonitor,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec),
+                    transformation = SurfaceTransformation(transformationSpec),
                     icon = { Icon(Icons.Rounded.MonitorHeart, contentDescription = null) },
                     label = { Text("状态与日志") },
                     secondaryLabel = {
@@ -223,11 +251,13 @@ fun HomeScreen(
                 )
             }
 
-            // 权限向导与手表性能设置
             item {
                 FilledTonalButton(
                     onClick = onOpenSettings,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec),
+                    transformation = SurfaceTransformation(transformationSpec),
                     icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
                     label = { Text("设置与防断网") }
                 )

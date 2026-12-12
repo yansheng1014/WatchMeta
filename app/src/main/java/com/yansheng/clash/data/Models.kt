@@ -27,8 +27,15 @@ data class AppSettings(
     val allowLan: Boolean = false,
     val mode: String = "rule",
     val memLimitMb: Int = 48,
-    val activeProfileId: String = "builtin_default",
-    val latencyTestUrl: String = "https://www.gstatic.com/generate_204"
+    val activeProfileId: String = "",
+    val latencyTestUrl: String = "https://www.gstatic.com/generate_204",
+    val proxyListTwoColumn: Boolean = false
+)
+
+data class RuleInfo(
+    val type: String,
+    val payload: String,
+    val proxy: String
 )
 
 enum class ProxyState {

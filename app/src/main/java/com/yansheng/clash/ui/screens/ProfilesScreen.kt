@@ -5,9 +5,11 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,60 +17,68 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.AlertDialog
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.Card
-import androidx.wear.compose.material3.CompactButton
+import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.RadioButton
 import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
-import com.yansheng.clash.core.ConfigRepository
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import com.yansheng.clash.data.ProfileSourceType
+import com.yansheng.clash.data.ProxyProfile
 import com.yansheng.clash.ui.WatchMetaViewModel
 
 @Composable
-fun ProfilesScreen(viewModel: WatchMetaViewModel) {
+fun ProfilesScreen(
+    viewModel: WatchMetaViewModel,
+    onOpenFileBrowser: () -> Unit
+) {
     val profiles by viewModel.profiles.collectAsState()
     val settings by viewModel.settings.collectAsState()
     val lanUrl by viewModel.lanImportUrl.collectAsState()
     val qrBitmap by viewModel.lanQrBitmap.collectAsState()
     val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
+    val haptic = LocalHapticFeedback.current
 
-    // 退出配置页自动关闭局域网 HTTP 接收服务，省电又安全
+    var actionProfile by remember { mutableStateOf<ProxyProfile?>(null) }
+
     DisposableEffect(Unit) {
         onDispose { viewModel.stopLanImportServer() }
     }
 
-    // 1. 手表本地文件选择器（导入 .yaml / .yml / .txt）
-    val filePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.importLocalFileUri(uri)
-        }
-    }
-
-    // 2. Wear OS 原生文本/语音输入（手表直接输入或从手机协同粘贴订阅链接）
     val urlInputLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -81,6 +91,7 @@ fun ProfilesScreen(viewModel: WatchMetaViewModel) {
 
     ScreenScaffold(
         scrollState = listState,
+        contentPadding = PaddingValues(top = 42.dp, bottom = 68.dp, start = 12.dp, end = 12.dp),
         edgeButton = {
             EdgeButton(
                 onClick = {
@@ -94,23 +105,35 @@ fun ProfilesScreen(viewModel: WatchMetaViewModel) {
                 Text(if (lanUrl == null) "扫码传配置" else "关闭传配置")
             }
         }
-    ) {
+    ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 28.dp, bottom = 58.dp, start = 10.dp, end = 10.dp),
+            contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             item {
-                ListHeader { Text("配置与订阅") }
+                ListHeader(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec),
+                    transformation = SurfaceTransformation(transformationSpec)
+                ) {
+                    Text("配置与订阅")
+                }
             }
 
-            // 局域网扫码导入卡片（支持订阅链接 + YAML文件上传）
             if (lanUrl != null) {
                 item {
                     Card(
                         onClick = {},
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, transformationSpec),
+                        transformation = SurfaceTransformation(transformationSpec),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer
+                        )
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
@@ -141,7 +164,131 @@ fun ProfilesScreen(viewModel: WatchMetaViewModel) {
                 }
             }
 
-            // 快捷导入方式入口
+            if (profiles.isEmpty()) {
+                item {
+                    Card(
+                        onClick = { viewModel.startLanImportServer() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, transformationSpec),
+                        transformation = SurfaceTransformation(transformationSpec)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "暂无配置文件",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "请通过下方扫码、本机文件或链接导入",
+                                style = MaterialTheme.typography.bodyExtraSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(profiles, key = { it.id }) { profile ->
+                    val isSelected = profile.id == settings.activeProfileId
+                    val sourceLabel = when (profile.sourceType) {
+                        ProfileSourceType.SUBSCRIPTION -> "订阅链接 · 长按管理"
+                        ProfileSourceType.LOCAL_FILE -> "YAML 文件 · 长按管理"
+                        ProfileSourceType.BUILTIN -> "配置 · 长按管理"
+                    }
+
+                    Card(
+                        onClick = { viewModel.selectProfile(profile.id) },
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            actionProfile = profile
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, transformationSpec),
+                        transformation = SurfaceTransformation(transformationSpec),
+                        colors = if (isSelected) {
+                            CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        } else {
+                            CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer
+                            )
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = profile.name,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = sourceLabel,
+                                    style = MaterialTheme.typography.bodyExtraSmall,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = if (isSelected) {
+                                    Icons.Rounded.RadioButtonChecked
+                                } else {
+                                    Icons.Rounded.RadioButtonUnchecked
+                                },
+                                contentDescription = null,
+                                tint = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                ListHeader(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec),
+                    transformation = SurfaceTransformation(transformationSpec)
+                ) {
+                    Text("导入方式")
+                }
+            }
+
+            item {
+                FilledTonalButton(
+                    onClick = onOpenFileBrowser,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec),
+                    transformation = SurfaceTransformation(transformationSpec),
+                    icon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
+                    label = { Text("本机文件管理器") },
+                    secondaryLabel = { Text("浏览手表内 YAML 文件") }
+                )
+            }
+
             item {
                 FilledTonalButton(
                     onClick = {
@@ -158,26 +305,13 @@ fun ProfilesScreen(viewModel: WatchMetaViewModel) {
                         runCatching { urlInputLauncher.launch(intent) }
                             .onFailure { viewModel.startLanImportServer() }
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec),
+                    transformation = SurfaceTransformation(transformationSpec),
                     icon = { Icon(Icons.Rounded.Link, contentDescription = null) },
                     label = { Text("输入订阅链接") },
-                    secondaryLabel = { Text("手表直接粘贴/输入 URL") }
-                )
-            }
-
-            item {
-                FilledTonalButton(
-                    onClick = {
-                        runCatching {
-                            filePickerLauncher.launch(arrayOf("*/*"))
-                        }.onFailure {
-                            viewModel.startLanImportServer()
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    icon = { Icon(Icons.Rounded.FileUpload, contentDescription = null) },
-                    label = { Text("导入本地 YAML 文件") },
-                    secondaryLabel = { Text("选择手表存储中的配置") }
+                    secondaryLabel = { Text("直接粘贴或输入 URL") }
                 )
             }
 
@@ -185,59 +319,70 @@ fun ProfilesScreen(viewModel: WatchMetaViewModel) {
                 item {
                     FilledTonalButton(
                         onClick = { viewModel.startLanImportServer() },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, transformationSpec),
+                        transformation = SurfaceTransformation(transformationSpec),
                         icon = { Icon(Icons.Rounded.QrCode2, contentDescription = null) },
                         label = { Text("局域网扫码导入") },
-                        secondaryLabel = { Text("手机传链接或上传文件") }
+                        secondaryLabel = { Text("手机传链接或 YAML 文件") }
                     )
                 }
             }
+        }
+    }
 
+    val target = actionProfile
+    AlertDialog(
+        visible = target != null,
+        onDismissRequest = { actionProfile = null },
+        title = {
+            Text(
+                text = target?.name.orEmpty(),
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                maxLines = 1,
+                textAlign = TextAlign.Center
+            )
+        },
+        text = {
+            Text(
+                text = "选择操作",
+                textAlign = TextAlign.Center
+            )
+        },
+        edgeButton = {
+            EdgeButton(onClick = { actionProfile = null }) {
+                Text("取消")
+            }
+        }
+    ) {
+        if (target?.sourceType == ProfileSourceType.SUBSCRIPTION) {
             item {
-                ListHeader { Text("已保存配置 (${profiles.size})") }
-            }
-
-            items(profiles, key = { it.id }) { profile ->
-                val isSelected = profile.id == settings.activeProfileId
-                val sourceLabel = when (profile.sourceType) {
-                    ProfileSourceType.SUBSCRIPTION -> "订阅链接"
-                    ProfileSourceType.LOCAL_FILE -> "YAML 文件"
-                    ProfileSourceType.BUILTIN -> "内置模板"
-                }
-
-                Column(
+                FilledTonalButton(
+                    onClick = {
+                        viewModel.updateSubscription(target.id)
+                        actionProfile = null
+                    },
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    RadioButton(
-                        selected = isSelected,
-                        onSelect = { viewModel.selectProfile(profile.id) },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = {
-                            Text(
-                                text = profile.name,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        secondaryLabel = { Text(sourceLabel) }
-                    )
-                    if (profile.sourceType == ProfileSourceType.SUBSCRIPTION) {
-                        CompactButton(
-                            onClick = { viewModel.updateSubscription(profile.id) },
-                            icon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
-                            label = { Text("更新「${profile.name}」") }
-                        )
-                    }
-                    if (profile.id != ConfigRepository.BUILTIN_PROFILE_ID) {
-                        CompactButton(
-                            onClick = { viewModel.deleteProfile(profile.id) },
-                            icon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
-                            label = { Text("删除此配置") }
-                        )
-                    }
-                }
+                    icon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                    label = { Text("更新订阅") }
+                )
             }
+        }
+        item {
+            Button(
+                onClick = {
+                    if (target != null) viewModel.deleteProfile(target.id)
+                    actionProfile = null
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                ),
+                icon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+                label = { Text("删除配置") }
+            )
         }
     }
 }

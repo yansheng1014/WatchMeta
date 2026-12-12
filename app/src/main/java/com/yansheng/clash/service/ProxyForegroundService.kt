@@ -111,6 +111,10 @@ class ProxyForegroundService : Service() {
         lifecycleJob = scope.launch {
             val settings = configRepo.getSettings()
             val profile = configRepo.getActiveProfile()
+            if (profile == null) {
+                handleStartFailure("请先在「配置与订阅」中导入配置")
+                return@launch
+            }
             val hasPerm = SystemProxyManager.hasPermission(this@ProxyForegroundService)
             WatchMetaStateHolder.updatePermission(hasPerm)
             WatchMetaStateHolder.updateState(ProxyState.STARTING, "正在校验配置...", systemProxyActive = false)
@@ -129,8 +133,12 @@ class ProxyForegroundService : Service() {
                 return@launch
             }
 
-            // 2. 启动前执行 mihomo -t 校验，防止坏配置导致断网
-            val testRes = processManager.testConfig(configRepo.mihomoHomeDir, runtimeConfig)
+            // 2. 启动前执行 mihomo -t 校验，记录完整诊断日志
+            val testRes = processManager.testConfig(
+                homeDir = configRepo.mihomoHomeDir,
+                configFile = runtimeConfig,
+                onLog = { line -> WatchMetaStateHolder.appendLog(line) }
+            )
             if (testRes.isFailure) {
                 handleStartFailure(testRes.exceptionOrNull()?.message ?: "配置校验未通过")
                 return@launch
@@ -225,7 +233,7 @@ class ProxyForegroundService : Service() {
         val profile = configRepo.getActiveProfile()
         WatchMetaStateHolder.resetOnStop(
             hasPermission = SystemProxyManager.hasPermission(this),
-            profileName = profile.name,
+            profileName = profile?.name ?: "未导入配置",
             mode = settings.mode
         )
         requestTileRefresh()

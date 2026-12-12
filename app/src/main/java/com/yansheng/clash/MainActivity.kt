@@ -16,11 +16,13 @@ import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import com.yansheng.clash.ui.WatchMetaViewModel
+import com.yansheng.clash.ui.screens.FileBrowserScreen
 import com.yansheng.clash.ui.screens.HomeScreen
 import com.yansheng.clash.ui.screens.ModeScreen
 import com.yansheng.clash.ui.screens.MonitorScreen
 import com.yansheng.clash.ui.screens.ProfilesScreen
 import com.yansheng.clash.ui.screens.ProxiesScreen
+import com.yansheng.clash.ui.screens.RulesScreen
 import com.yansheng.clash.ui.screens.SettingsScreen
 import com.yansheng.clash.ui.theme.WatchMetaTheme
 
@@ -69,10 +71,25 @@ class MainActivity : ComponentActivity() {
                             ProxiesScreen(viewModel = viewModel)
                         }
                         composable(ROUTE_PROFILES) {
-                            ProfilesScreen(viewModel = viewModel)
+                            ProfilesScreen(
+                                viewModel = viewModel,
+                                onOpenFileBrowser = { navController.navigate(ROUTE_FILE_BROWSER) }
+                            )
+                        }
+                        composable(ROUTE_FILE_BROWSER) {
+                            FileBrowserScreen(
+                                viewModel = viewModel,
+                                onImportedBack = { navController.popBackStack() }
+                            )
                         }
                         composable(ROUTE_MODE) {
-                            ModeScreen(viewModel = viewModel)
+                            ModeScreen(
+                                viewModel = viewModel,
+                                onOpenRules = { navController.navigate(ROUTE_RULES) }
+                            )
+                        }
+                        composable(ROUTE_RULES) {
+                            RulesScreen(viewModel = viewModel)
                         }
                         composable(ROUTE_MONITOR) {
                             MonitorScreen(viewModel = viewModel)
@@ -95,7 +112,9 @@ class MainActivity : ComponentActivity() {
         private const val ROUTE_HOME = "home"
         private const val ROUTE_PROXIES = "proxies"
         private const val ROUTE_PROFILES = "profiles"
+        private const val ROUTE_FILE_BROWSER = "file_browser"
         private const val ROUTE_MODE = "mode"
+        private const val ROUTE_RULES = "rules"
         private const val ROUTE_MONITOR = "monitor"
         private const val ROUTE_SETTINGS = "settings"
     }

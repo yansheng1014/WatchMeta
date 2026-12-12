@@ -2,6 +2,7 @@ package com.yansheng.clash.core
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import com.yansheng.clash.data.AppSettings
 import com.yansheng.clash.data.ProfileSourceType
 import com.yansheng.clash.data.ProxyProfile
@@ -18,9 +19,10 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 配置与订阅仓库：
- * - 支持订阅链接拉取与更新（兼容 Clash Meta YAML 订阅）
- * - 支持本地 YAML 文件导入（SAF 文件选择器 / 局域网上传）
- * - 自动将用户配置适配为手表安全运行配置（强制关闭 tun、注入 controller 与端口、保留全部 Clash Meta 协议与规则）
+ * - 自动释放 APK 内置的离线 geoip.metadb / geosite.dat，解决国内环境首次启动无法下载 MMDB 导致校验失败的问题
+ * - 支持订阅链接导入与更新（Clash Meta YAML）
+ * - 支持本地 YAML 文件导入（SAF 文件选择器 / 局域网 UTF-8 上传）
+ * - 自动清理 BOM 并适配手表安全运行参数，完整保留用户 Clash Meta 全协议与分流规则
  */
 class ConfigRepository(private val context: Context) {
 
@@ -31,7 +33,6 @@ class ConfigRepository(private val context: Context) {
     val profilesDir: File = File(context.filesDir, "profiles").apply { mkdirs() }
     val runtimeConfigFile: File = File(mihomoHomeDir, "config.yaml")
 
-    // 订阅拉取客户端：默认直连，避免代理未启动或残留代理导致拉取失败
     private val httpClient = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -40,12 +41,51 @@ class ConfigRepository(private val context: Context) {
         .build()
 
     init {
-        ensureDefaultProfile()
+        migrateRemoveLegacyBuiltin()
+        ensureBundledGeoAssets()
+    }
+
+    /**
+     * 将打包在 assets/mihomo/ 中的离线 geoip.metadb / geosite.dat / Country.mmdb 释放到内核工作目录，
+     * 避免国内网络下 mihomo -t 启动时尝试访问 GitHub 下载规则库失败。
+     */
+    fun ensureBundledGeoAssets() {
+        runCatching {
+            val assetFiles = context.assets.list("mihomo") ?: return
+            for (name in assetFiles) {
+                val target = File(mihomoHomeDir, name)
+                if (!target.exists() || target.length() == 0L) {
+                    context.assets.open("mihomo/$name").use { input ->
+                        target.outputStream().use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    Log.i(TAG, "Extracted bundled geo asset: $name (${target.length()} bytes)")
+                }
+            }
+        }.onFailure {
+            Log.w(TAG, "Failed extracting bundled geo assets", it)
+        }
+    }
+
+    private fun migrateRemoveLegacyBuiltin() {
+        val raw = prefs.getString(KEY_PROFILES, null) ?: return
+        val list = runCatching { json.decodeFromString<List<ProxyProfile>>(raw) }.getOrNull() ?: return
+        if (list.any { it.id == LEGACY_BUILTIN_ID }) {
+            val filtered = list.filterNot { it.id == LEGACY_BUILTIN_ID }
+            File(profilesDir, "$LEGACY_BUILTIN_ID.yaml").delete()
+            saveProfiles(filtered)
+            val settings = getSettings()
+            if (settings.activeProfileId == LEGACY_BUILTIN_ID) {
+                saveSettings(settings.copy(activeProfileId = filtered.firstOrNull()?.id.orEmpty()))
+            }
+        }
     }
 
     fun getSettings(): AppSettings {
-        val raw = prefs.getString(KEY_SETTINGS, null) ?: return AppSettings()
-        return runCatching { json.decodeFromString<AppSettings>(raw) }.getOrDefault(AppSettings())
+        val raw = prefs.getString(KEY_SETTINGS, null) ?: return AppSettings(activeProfileId = "")
+        return runCatching { json.decodeFromString<AppSettings>(raw) }
+            .getOrDefault(AppSettings(activeProfileId = ""))
     }
 
     fun saveSettings(settings: AppSettings) {
@@ -53,7 +93,6 @@ class ConfigRepository(private val context: Context) {
     }
 
     fun getProfiles(): List<ProxyProfile> {
-        ensureDefaultProfile()
         val raw = prefs.getString(KEY_PROFILES, null) ?: return emptyList()
         return runCatching { json.decodeFromString<List<ProxyProfile>>(raw) }.getOrDefault(emptyList())
     }
@@ -62,9 +101,10 @@ class ConfigRepository(private val context: Context) {
         prefs.edit().putString(KEY_PROFILES, json.encodeToString(list)).apply()
     }
 
-    fun getActiveProfile(): ProxyProfile {
+    fun getActiveProfile(): ProxyProfile? {
         val settings = getSettings()
         val profiles = getProfiles()
+        if (profiles.isEmpty()) return null
         return profiles.firstOrNull { it.id == settings.activeProfileId } ?: profiles.first()
     }
 
@@ -74,14 +114,13 @@ class ConfigRepository(private val context: Context) {
     }
 
     fun deleteProfile(profileId: String): Boolean {
-        if (profileId == BUILTIN_PROFILE_ID) return false
         val profiles = getProfiles().toMutableList()
         val target = profiles.firstOrNull { it.id == profileId } ?: return false
         File(profilesDir, target.fileName).delete()
         profiles.removeAll { it.id == profileId }
         saveProfiles(profiles)
         if (getSettings().activeProfileId == profileId) {
-            setActiveProfile(BUILTIN_PROFILE_ID)
+            setActiveProfile(profiles.firstOrNull()?.id.orEmpty())
         }
         return true
     }
@@ -107,13 +146,13 @@ class ConfigRepository(private val context: Context) {
                     throw IllegalStateException("订阅拉取失败: HTTP ${resp.code}")
                 }
                 resp.body?.string().orEmpty()
-            }
+            }.removePrefix("\uFEFF")
 
             validateLooksLikeClashYaml(bodyText)
 
             val id = existingId ?: ("sub_" + UUID.randomUUID().toString().take(8))
             val fileName = "$id.yaml"
-            File(profilesDir, fileName).writeText(bodyText)
+            File(profilesDir, fileName).writeText(bodyText, Charsets.UTF_8)
 
             val finalName = name.trim().ifBlank { "订阅 ${id.takeLast(4)}" }
             val profile = ProxyProfile(
@@ -141,12 +180,13 @@ class ConfigRepository(private val context: Context) {
     suspend fun importFromYamlContent(name: String, yamlContent: String): Result<ProxyProfile> =
         withContext(Dispatchers.IO) {
             runCatching {
-                validateLooksLikeClashYaml(yamlContent)
+                val cleaned = yamlContent.removePrefix("\uFEFF")
+                validateLooksLikeClashYaml(cleaned)
                 val id = "file_" + UUID.randomUUID().toString().take(8)
                 val fileName = "$id.yaml"
-                File(profilesDir, fileName).writeText(yamlContent)
+                File(profilesDir, fileName).writeText(cleaned, Charsets.UTF_8)
 
-                val finalName = name.trim().ifBlank { "导入配置 ${id.takeLast(4)}" }
+                val finalName = name.trim().ifBlank { "配置 ${id.takeLast(4)}" }
                 val profile = ProxyProfile(
                     id = id,
                     name = finalName,
@@ -161,26 +201,23 @@ class ConfigRepository(private val context: Context) {
             }
         }
 
-    suspend fun importFromUri(uri: Uri, fallbackName: String = "本地导入"): Result<ProxyProfile> =
+    suspend fun importFromUri(uri: Uri, fallbackName: String = "本地配置"): Result<ProxyProfile> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val content = context.contentResolver.openInputStream(uri)?.bufferedReader()
+                val content = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)
                     ?.use { it.readText() }
                     ?: throw IllegalStateException("无法读取所选文件")
                 importFromYamlContent(fallbackName, content).getOrThrow()
             }
         }
 
-    /**
-     * 生成最终交给 libmihomo.so 运行的 config.yaml：
-     * 保留用户的全部 proxies / proxy-groups / proxy-providers / rule-providers / rules，
-     * 仅覆写手表运行必需的顶层安全参数（强制关闭 tun、锁定本地控制端口、关闭重型 geodata）。
-     */
-    fun prepareRuntimeConfig(profile: ProxyProfile = getActiveProfile(), settings: AppSettings = getSettings()): File {
+    fun prepareRuntimeConfig(profile: ProxyProfile, settings: AppSettings = getSettings()): File {
+        ensureBundledGeoAssets()
         val rawFile = File(profilesDir, profile.fileName)
-        val rawYaml = if (rawFile.exists()) rawFile.readText() else DEFAULT_CONFIG_YAML
+        require(rawFile.exists()) { "配置文件不存在，请重新导入" }
+        val rawYaml = rawFile.readText(Charsets.UTF_8).removePrefix("\uFEFF")
         val patched = patchYamlForWatch(rawYaml, settings)
-        runtimeConfigFile.writeText(patched)
+        runtimeConfigFile.writeText(patched, Charsets.UTF_8)
         return runtimeConfigFile
     }
 
@@ -189,7 +226,7 @@ class ConfigRepository(private val context: Context) {
             "port", "socks-port", "redir-port", "tproxy-port", "mixed-port",
             "allow-lan", "bind-address", "mode", "log-level", "ipv6",
             "external-controller", "secret", "unified-delay", "tcp-concurrent",
-            "geodata-mode", "tun"
+            "geodata-mode", "geodata-loader", "geo-auto-update", "tun"
         )
 
         val lines = rawYaml.replace("\r\n", "\n").split("\n")
@@ -208,7 +245,6 @@ class ConfigRepository(private val context: Context) {
                     skippingBlock = false
                 }
             } else if (skippingBlock) {
-                // 跳过被托管的顶层块（如桌面端配置里的 tun: 子缩进块）
                 if (line.isBlank() || line[0].isWhitespace() || line.trimStart().startsWith("#")) {
                     continue
                 } else {
@@ -229,6 +265,8 @@ class ConfigRepository(private val context: Context) {
             appendLine("unified-delay: true")
             appendLine("tcp-concurrent: true")
             appendLine("geodata-mode: false")
+            appendLine("geodata-loader: standard")
+            appendLine("geo-auto-update: false")
             appendLine("external-controller: 127.0.0.1:${settings.controllerPort}")
             appendLine("tun:")
             appendLine("  enable: false")
@@ -249,7 +287,7 @@ class ConfigRepository(private val context: Context) {
             trimmed.contains("proxy-providers:") ||
             trimmed.contains("rules:")
         require(hasClashSection) {
-            "未检测到 Clash Meta 配置结构（需要包含 proxies / proxy-groups / rules 等字段）"
+            "未检测到 Clash Meta 配置结构（需包含 proxies / proxy-groups / rules）"
         }
     }
 
@@ -264,37 +302,10 @@ class ConfigRepository(private val context: Context) {
         saveProfiles(profiles)
     }
 
-    private fun ensureDefaultProfile() {
-        val defaultFile = File(profilesDir, "$BUILTIN_PROFILE_ID.yaml")
-        if (!defaultFile.exists()) {
-            defaultFile.writeText(DEFAULT_CONFIG_YAML)
-        }
-        val raw = prefs.getString(KEY_PROFILES, null)
-        if (raw.isNullOrBlank()) {
-            val builtin = ProxyProfile(
-                id = BUILTIN_PROFILE_ID,
-                name = "内置直连模板",
-                sourceType = ProfileSourceType.BUILTIN,
-                fileName = "$BUILTIN_PROFILE_ID.yaml"
-            )
-            saveProfiles(listOf(builtin))
-        }
-    }
-
     companion object {
+        private const val TAG = "ConfigRepository"
         private const val KEY_SETTINGS = "app_settings_json"
         private const val KEY_PROFILES = "proxy_profiles_json"
-        const val BUILTIN_PROFILE_ID = "builtin_default"
-
-        private val DEFAULT_CONFIG_YAML = """
-            proxies: []
-            proxy-groups:
-              - name: Proxy
-                type: select
-                proxies:
-                  - DIRECT
-            rules:
-              - MATCH,Proxy
-        """.trimIndent()
+        private const val LEGACY_BUILTIN_ID = "builtin_default"
     }
 }

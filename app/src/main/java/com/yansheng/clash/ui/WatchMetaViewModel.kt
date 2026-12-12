@@ -47,12 +47,39 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
     private val _lanQrBitmap = MutableStateFlow<Bitmap?>(null)
     val lanQrBitmap: StateFlow<Bitmap?> = _lanQrBitmap.asStateFlow()
 
+    private val _rules = MutableStateFlow<List<com.yansheng.clash.data.RuleInfo>>(emptyList())
+    val rules: StateFlow<List<com.yansheng.clash.data.RuleInfo>> = _rules.asStateFlow()
+
     private var importServer: ConfigImportServer? = null
 
+    fun setProxyTwoColumn(twoColumn: Boolean) {
+        val updated = _settings.value.copy(proxyListTwoColumn = twoColumn)
+        configRepo.saveSettings(updated)
+        _settings.value = updated
+    }
+
+    fun loadRules() {
+        if (runtime.value.state != ProxyState.RUNNING) {
+            _rules.value = emptyList()
+            return
+        }
+        viewModelScope.launch {
+            MihomoApiClient(_settings.value.controllerPort).getRules()
+                .onSuccess { _rules.value = it }
+        }
+    }
+
     fun refreshLocalState() {
-        _settings.value = configRepo.getSettings()
+        val currentSettings = configRepo.getSettings()
+        _settings.value = currentSettings
         _profiles.value = configRepo.getProfiles()
+        val activeName = configRepo.getActiveProfile()?.name ?: "未导入配置"
         WatchMetaStateHolder.updatePermission(SystemProxyManager.hasPermission(app))
+        WatchMetaStateHolder.updateMetadata(
+            coreVersion = runtime.value.coreVersion,
+            activeProfileName = activeName,
+            mode = currentSettings.mode
+        )
     }
 
     fun clearToast() {
@@ -99,13 +126,21 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 val api = MihomoApiClient(_settings.value.controllerPort)
                 val url = _settings.value.latencyTestUrl
-                group.all.chunked(6).forEach { batch ->
-                    batch.map { nodeName ->
-                        async {
-                            val delay = api.testDelay(nodeName, url)
-                            WatchMetaStateHolder.updateNodeDelay(nodeName, delay)
-                        }
-                    }.awaitAll()
+                val groupResult = api.testGroupDelay(groupName, url, timeoutMs = 5000)
+                if (groupResult.isSuccess) {
+                    val delays = groupResult.getOrThrow()
+                    group.all.forEach { nodeName ->
+                        WatchMetaStateHolder.updateNodeDelay(nodeName, delays[nodeName] ?: 0)
+                    }
+                } else {
+                    group.all.chunked(6).forEach { batch ->
+                        batch.map { nodeName ->
+                            async {
+                                val delay = api.testDelay(nodeName, url)
+                                WatchMetaStateHolder.updateNodeDelay(nodeName, delay)
+                            }
+                        }.awaitAll()
+                    }
                 }
                 _toastMessage.value = "测速完成"
             } finally {
@@ -215,6 +250,22 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
                 .onFailure {
                     _toastMessage.value = it.message ?: "更新失败"
                 }
+        }
+    }
+
+    fun importLocalFile(file: java.io.File, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            runCatching {
+                val content = file.readText(Charsets.UTF_8)
+                val name = file.name.replace(Regex("\\.(yaml|yml|txt)$", RegexOption.IGNORE_CASE), "")
+                configRepo.importFromYamlContent(name, content).getOrThrow()
+            }.onSuccess {
+                refreshLocalState()
+                _toastMessage.value = "已导入: ${it.name}"
+                onSuccess()
+            }.onFailure {
+                _toastMessage.value = it.message ?: "文件导入失败"
+            }
         }
     }
 
