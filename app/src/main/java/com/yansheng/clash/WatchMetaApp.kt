@@ -30,6 +30,9 @@ class WatchMetaApp : Application() {
             profileName = profile?.name ?: "未导入配置",
             mode = settings.mode
         )
+
+        // 后台异步预解压离线规则库，绝不阻塞手表冷启动主线程
+        Thread({ configRepository.ensureBundledGeoAssets() }, "geo-extract").start()
     }
 
     private fun createNotificationChannel() {

@@ -81,15 +81,18 @@ jobs:
           name: mihomo-jnilibs
           path: app/src/main/jniLibs
 
-      - name: Bundle full offline GeoIP/GeoSite databases for China ROM
+      - name: Bundle full offline GeoIP/GeoSite databases (gzip compressed)
         run: |
           mkdir -p app/src/main/assets/mihomo
-          curl -fL --retry 3 -o app/src/main/assets/mihomo/geoip.metadb \
+          curl -fL --retry 3 -o /tmp/geoip.metadb \
             https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb
-          curl -fL --retry 3 -o app/src/main/assets/mihomo/Country.mmdb \
+          curl -fL --retry 3 -o /tmp/Country.mmdb \
             https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb
-          curl -fL --retry 3 -o app/src/main/assets/mihomo/geosite.dat \
+          curl -fL --retry 3 -o /tmp/geosite.dat \
             https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat
+          gzip -9 -c /tmp/geoip.metadb > app/src/main/assets/mihomo/geoip.metadb.gz
+          gzip -9 -c /tmp/Country.mmdb > app/src/main/assets/mihomo/Country.mmdb.gz
+          gzip -9 -c /tmp/geosite.dat > app/src/main/assets/mihomo/geosite.dat.gz
           ls -lh app/src/main/assets/mihomo/
 
       - name: Setup JDK 17
@@ -120,15 +123,23 @@ jobs:
             --no-daemon
 
           mkdir -p release-out
-          APK_NAME="WatchMeta-v1.0.${{ github.run_number }}-release.apk"
-          cp app/build/outputs/apk/release/app-release.apk "release-out/$APK_NAME"
-          echo "APK_NAME=$APK_NAME" >> "$GITHUB_ENV"
-          ls -lh "release-out/$APK_NAME"
+          for apk in app/build/outputs/apk/release/*-release.apk; do
+            BASE=$(basename "$apk")
+            if echo "$BASE" | grep -q "armeabi-v7a"; then
+              cp "$apk" "release-out/WatchMeta-v1.0.${{ github.run_number }}-armeabi-v7a-release.apk"
+            elif echo "$BASE" | grep -q "arm64-v8a"; then
+              cp "$apk" "release-out/WatchMeta-v1.0.${{ github.run_number }}-arm64-v8a-release.apk"
+            fi
+          done
+          ls -lh release-out/
 
-      - name: Verify APK signature
+      - name: Verify APK signatures
         run: |
           APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner | sort -V | tail -n 1)
-          "$APKSIGNER" verify --print-certs "release-out/$APK_NAME"
+          for apk in release-out/*.apk; do
+            echo "Verifying $apk"
+            "$APKSIGNER" verify --print-certs "$apk"
+          done
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

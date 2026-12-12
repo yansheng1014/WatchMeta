@@ -16,6 +16,7 @@ import java.io.File
 import java.net.Proxy
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
 
 /**
  * 配置与订阅仓库：
@@ -42,27 +43,32 @@ class ConfigRepository(private val context: Context) {
 
     init {
         migrateRemoveLegacyBuiltin()
-        ensureBundledGeoAssets()
     }
 
     /**
-     * 将打包在 assets/mihomo/ 中的离线 geoip.metadb / geosite.dat / Country.mmdb 释放到内核工作目录，
-     * 避免国内网络下 mihomo -t 启动时尝试访问 GitHub 下载规则库失败。
+     * 将打包在 assets/mihomo/ 中的离线规则库（支持 .gz 高压缩包与原始文件）解压释放到内核工作目录，
+     * 既大幅缩减 APK 体积，又确保国内环境启动校验 100% 离线通过。
      */
+    @Synchronized
     fun ensureBundledGeoAssets() {
         runCatching {
             val savedVer = prefs.getInt(KEY_GEO_ASSETS_VER, 0)
             val forceRefresh = savedVer < com.yansheng.clash.BuildConfig.VERSION_CODE
             val assetFiles = context.assets.list("mihomo") ?: return
             for (name in assetFiles) {
-                val target = File(mihomoHomeDir, name)
+                val isGz = name.endsWith(".gz")
+                val targetName = if (isGz) name.removeSuffix(".gz") else name
+                val target = File(mihomoHomeDir, targetName)
                 if (forceRefresh || !target.exists() || target.length() == 0L) {
-                    context.assets.open("mihomo/$name").use { input ->
-                        target.outputStream().use { output ->
-                            input.copyTo(output)
+                    context.assets.open("mihomo/$name").use { rawIn ->
+                        val stream = if (isGz) GZIPInputStream(rawIn) else rawIn
+                        stream.use { input ->
+                            target.outputStream().use { output ->
+                                input.copyTo(output, bufferSize = 32 * 1024)
+                            }
                         }
                     }
-                    Log.i(TAG, "Extracted bundled geo asset: $name (${target.length()} bytes)")
+                    Log.i(TAG, "Extracted bundled geo asset: $targetName (${target.length()} bytes)")
                 }
             }
             if (forceRefresh) {
