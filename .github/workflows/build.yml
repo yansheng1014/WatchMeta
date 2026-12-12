@@ -1,0 +1,141 @@
+name: Build WatchMeta (Wear OS)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      mihomo_version:
+        description: "Mihomo tag (留空自动取最新稳定版)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-mihomo-core:
+    name: Compile Clash Meta (mihomo) Core
+    runs-on: ubuntu-latest
+    outputs:
+      mihomo_tag: ${{ steps.resolve_tag.outputs.tag }}
+    steps:
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Resolve mihomo version
+        id: resolve_tag
+        run: |
+          if [ -n "${{ github.event.inputs.mihomo_version }}" ]; then
+            TAG="${{ github.event.inputs.mihomo_version }}"
+          else
+            TAG=$(curl -s https://api.github.com/repos/MetaCubeX/mihomo/releases/latest | jq -r '.tag_name // empty')
+            if [ -z "$TAG" ] || [ "$TAG" = "null" ]; then
+              TAG="v1.19.2"
+            fi
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Using mihomo tag: $TAG"
+
+      - name: Clone and compile libmihomo.so (arm64-v8a & armeabi-v7a)
+        run: |
+          TAG="${{ steps.resolve_tag.outputs.tag }}"
+          git clone --depth 1 --branch "$TAG" https://github.com/MetaCubeX/mihomo.git mihomo-src
+          cd mihomo-src
+          mkdir -p ../jniLibs/arm64-v8a ../jniLibs/armeabi-v7a
+
+          BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          LDFLAGS="-s -w -X github.com/metacubex/mihomo/constant.Version=${TAG} -X github.com/metacubex/mihomo/constant.BuildTime=${BUILD_TIME}"
+
+          # 静态编译纯净内核（适配 Galaxy Watch 7 Exynos W1000 arm64-v8a，剔除无用 TUN 依赖）
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
+            -trimpath -ldflags="$LDFLAGS" \
+            -o ../jniLibs/arm64-v8a/libmihomo.so .
+
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build \
+            -trimpath -ldflags="$LDFLAGS" \
+            -o ../jniLibs/armeabi-v7a/libmihomo.so .
+
+          ls -lh ../jniLibs/arm64-v8a/libmihomo.so ../jniLibs/armeabi-v7a/libmihomo.so
+
+      - name: Upload jniLibs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mihomo-jnilibs
+          path: jniLibs/
+          retention-days: 3
+
+  build-wear-apk:
+    name: Build Signed Wear OS APK
+    needs: build-mihomo-core
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download mihomo jniLibs
+        uses: actions/download-artifact@v4
+        with:
+          name: mihomo-jnilibs
+          path: app/src/main/jniLibs
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Restore fixed release keystore (保证每次构建签名一致可覆盖更新)
+        run: |
+          echo "${{ secrets.SIGNING_KEYSTORE_BASE64 }}" | base64 -d > /tmp/yansheng-clash-release.p12
+
+      - name: Build signed Release APK
+        env:
+          WATCHMETA_KEYSTORE: /tmp/yansheng-clash-release.p12
+          WATCHMETA_STORE_PASS: ${{ secrets.SIGNING_STORE_PASS }}
+          WATCHMETA_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          WATCHMETA_KEY_PASS: ${{ secrets.SIGNING_KEY_PASS }}
+        run: |
+          gradle assembleRelease \
+            -PversionCode=${{ github.run_number }} \
+            -PversionName=1.0.${{ github.run_number }} \
+            --no-daemon
+
+          mkdir -p release-out
+          APK_NAME="WatchMeta-v1.0.${{ github.run_number }}-release.apk"
+          cp app/build/outputs/apk/release/app-release.apk "release-out/$APK_NAME"
+          echo "APK_NAME=$APK_NAME" >> "$GITHUB_ENV"
+          ls -lh "release-out/$APK_NAME"
+
+      - name: Verify APK signature
+        run: |
+          APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs "release-out/$APK_NAME"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WatchMeta-APK-v1.0.${{ github.run_number }}
+          path: release-out/*.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: WatchMeta v1.0.${{ github.run_number }} (mihomo ${{ needs.build-mihomo-core.outputs.mihomo_tag }})
+          body: |
+            - **包名**：`com.yansheng.clash`（固定证书签名，支持直接覆盖更新）
+            - **内核**：Clash Meta (`mihomo` ${{ needs.build-mihomo-core.outputs.mihomo_tag }})
+            - **适用设备**：三星 Galaxy Watch 7 国行版（Wear OS 5 / One UI 6 Watch，免 VPN 架构）
+            - **首次授权命令**（重启永久有效）：
+              ```bash
+              adb shell pm grant com.yansheng.clash android.permission.WRITE_SECURE_SETTINGS
+              ```
+          files: release-out/*.apk

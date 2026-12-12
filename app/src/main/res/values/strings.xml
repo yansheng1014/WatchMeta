@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WatchMeta</string>
+    <string name="tile_label">WatchMeta 代理</string>
+    <string name="notif_channel_name">代理运行状态</string>
+    <string name="notif_channel_desc">常驻提醒代理服务开启状态与实时速率</string>
+</resources>

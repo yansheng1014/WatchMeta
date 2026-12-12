@@ -1,0 +1,272 @@
+package com.yansheng.clash.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.Card
+import androidx.wear.compose.material3.EdgeButton
+import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.RadioButton
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SwitchButton
+import androidx.wear.compose.material3.Text
+import com.yansheng.clash.core.SystemProxyManager
+import com.yansheng.clash.ui.WatchMetaViewModel
+
+@Composable
+fun ModeScreen(viewModel: WatchMetaViewModel) {
+    val settings by viewModel.settings.collectAsState()
+    val snap by viewModel.runtime.collectAsState()
+    val listState = rememberTransformingLazyColumnState()
+
+    ScreenScaffold(scrollState = listState) {
+        TransformingLazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 28.dp, bottom = 36.dp, start = 10.dp, end = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            item { ListHeader { Text("代理分流模式") } }
+
+            item {
+                RadioButton(
+                    selected = settings.mode == "rule",
+                    onSelect = { viewModel.setProxyMode("rule") },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("规则分流 (Rule)") },
+                    secondaryLabel = { Text("按 Clash Meta 规则自动分流") }
+                )
+            }
+            item {
+                RadioButton(
+                    selected = settings.mode == "global",
+                    onSelect = { viewModel.setProxyMode("global") },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("全局代理 (Global)") },
+                    secondaryLabel = { Text("全部走选定代理节点") }
+                )
+            }
+            item {
+                RadioButton(
+                    selected = settings.mode == "direct",
+                    onSelect = { viewModel.setProxyMode("direct") },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("全部直连 (Direct)") },
+                    secondaryLabel = { Text("不经过代理节点") }
+                )
+            }
+
+            item { ListHeader { Text("流量接管方式") } }
+
+            item {
+                SwitchButton(
+                    checked = settings.enableSystemProxy,
+                    onCheckedChange = { viewModel.setSystemProxyEnabled(it) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("系统全局代理") },
+                    secondaryLabel = {
+                        Text(if (snap.hasSecureSettingsPermission) "免VPN接管系统流量" else "需先授权一次")
+                    }
+                )
+            }
+
+            item {
+                SwitchButton(
+                    checked = settings.allowLan,
+                    onCheckedChange = { viewModel.setAllowLan(it) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("允许局域网连接") },
+                    secondaryLabel = { Text("共享 :${settings.mixedPort} 混合端口") }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun MonitorScreen(viewModel: WatchMetaViewModel) {
+    val snap by viewModel.runtime.collectAsState()
+    val settings by viewModel.settings.collectAsState()
+    val listState = rememberTransformingLazyColumnState()
+
+    ScreenScaffold(
+        scrollState = listState,
+        edgeButton = {
+            EdgeButton(onClick = { viewModel.reloadProxy() }) {
+                Text("重载内核")
+            }
+        }
+    ) {
+        TransformingLazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 28.dp, bottom = 58.dp, start = 10.dp, end = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            item { ListHeader { Text("运行状态与日志") } }
+
+            item {
+                Card(onClick = {}, modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        val memMb = snap.traffic.memoryBytes / (1024 * 1024)
+                        Text(
+                            text = "内核: ${snap.coreVersion.ifBlank { "mihomo (未启动)" }}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "内存: ${memMb}MB / 上限 ${settings.memLimitMb}MB",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            text = "活跃连接: ${snap.traffic.activeConnections} · 端口 :${settings.mixedPort}",
+                            style = MaterialTheme.typography.bodyExtraSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            item { ListHeader { Text("最近内核日志") } }
+
+            if (snap.logs.isEmpty()) {
+                item {
+                    Text(
+                        text = "暂无日志输出",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                items(snap.logs.takeLast(25).reversed()) { line ->
+                    Text(
+                        text = line,
+                        style = MaterialTheme.typography.bodyExtraSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsScreen(viewModel: WatchMetaViewModel) {
+    val context = LocalContext.current
+    val settings by viewModel.settings.collectAsState()
+    val snap by viewModel.runtime.collectAsState()
+    val listState = rememberTransformingLazyColumnState()
+    val currentSysProxy = SystemProxyManager.getCurrentProxySummary(context)
+
+    ScreenScaffold(scrollState = listState) {
+        TransformingLazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 28.dp, bottom = 36.dp, start = 10.dp, end = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            item { ListHeader { Text("国行免 VPN 授权") } }
+
+            item {
+                Card(
+                    onClick = { viewModel.refreshLocalState() },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = if (snap.hasSecureSettingsPermission) "✓ 全局代理权限已就绪" else "⚠ 需执行一次 ADB 授权",
+                            color = if (snap.hasSecureSettingsPermission) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.tertiary
+                            },
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        Text(
+                            text = "adb shell pm grant com.yansheng.clash android.permission.WRITE_SECURE_SETTINGS",
+                            style = MaterialTheme.typography.bodyExtraSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "当前系统代理: $currentSysProxy",
+                            style = MaterialTheme.typography.bodyExtraSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
+            item { ListHeader { Text("安全与性能") } }
+
+            item {
+                FilledTonalButton(
+                    onClick = { viewModel.emergencyClearSystemProxy() },
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = { Icon(Icons.Rounded.CleaningServices, contentDescription = null) },
+                    label = { Text("一键恢复直连") },
+                    secondaryLabel = { Text("立即清空系统残留代理") }
+                )
+            }
+
+            item {
+                FilledTonalButton(
+                    onClick = {
+                        val next = when (settings.memLimitMb) {
+                            32 -> 48
+                            48 -> 64
+                            else -> 32
+                        }
+                        viewModel.setMemLimitMb(next)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = { Icon(Icons.Rounded.Memory, contentDescription = null) },
+                    label = { Text("内核内存上限: ${settings.memLimitMb}MB") },
+                    secondaryLabel = { Text("点击切换 32 / 48 / 64MB") }
+                )
+            }
+
+            item {
+                FilledTonalButton(
+                    onClick = {
+                        runCatching {
+                            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                data = Uri.parse("package:${context.packageName}")
+                            }
+                            context.startActivity(intent)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = { Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null) },
+                    label = { Text("忽略电池优化") },
+                    secondaryLabel = { Text("提升后台保活稳定性") }
+                )
+            }
+        }
+    }
+}

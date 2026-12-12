@@ -1,0 +1,5 @@
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-keep class com.yansheng.clash.data.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn fi.iki.elonen.**

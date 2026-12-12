@@ -1,0 +1,269 @@
+package com.yansheng.clash.ui
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.yansheng.clash.WatchMetaApp
+import com.yansheng.clash.core.MihomoApiClient
+import com.yansheng.clash.core.SystemProxyManager
+import com.yansheng.clash.core.WatchMetaStateHolder
+import com.yansheng.clash.data.AppSettings
+import com.yansheng.clash.data.ProxyProfile
+import com.yansheng.clash.data.ProxyState
+import com.yansheng.clash.service.ConfigImportServer
+import com.yansheng.clash.service.ProxyForegroundService
+import com.yansheng.clash.service.QrCodeGenerator
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+class WatchMetaViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app = application as WatchMetaApp
+    private val configRepo = app.configRepository
+
+    val runtime = WatchMetaStateHolder.snapshot
+
+    private val _settings = MutableStateFlow(configRepo.getSettings())
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    private val _profiles = MutableStateFlow(configRepo.getProfiles())
+    val profiles: StateFlow<List<ProxyProfile>> = _profiles.asStateFlow()
+
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    private val _isTestingDelay = MutableStateFlow(false)
+    val isTestingDelay: StateFlow<Boolean> = _isTestingDelay.asStateFlow()
+
+    private val _lanImportUrl = MutableStateFlow<String?>(null)
+    val lanImportUrl: StateFlow<String?> = _lanImportUrl.asStateFlow()
+
+    private val _lanQrBitmap = MutableStateFlow<Bitmap?>(null)
+    val lanQrBitmap: StateFlow<Bitmap?> = _lanQrBitmap.asStateFlow()
+
+    private var importServer: ConfigImportServer? = null
+
+    fun refreshLocalState() {
+        _settings.value = configRepo.getSettings()
+        _profiles.value = configRepo.getProfiles()
+        WatchMetaStateHolder.updatePermission(SystemProxyManager.hasPermission(app))
+    }
+
+    fun clearToast() {
+        _toastMessage.value = null
+    }
+
+    fun toggleProxy() {
+        val cur = runtime.value.state
+        if (cur == ProxyState.RUNNING || cur == ProxyState.STARTING) {
+            ProxyForegroundService.stopProxy(app)
+        } else {
+            ProxyForegroundService.startProxy(app)
+        }
+    }
+
+    fun reloadProxy() {
+        ProxyForegroundService.reloadProxy(app)
+    }
+
+    fun emergencyClearSystemProxy() {
+        val cleared = SystemProxyManager.clearGlobalProxy(app)
+        _toastMessage.value = if (cleared) "已清空系统代理并恢复直连" else "未授予安全设置权限或已直连"
+    }
+
+    fun selectProxyNode(groupName: String, nodeName: String) {
+        viewModelScope.launch {
+            val api = MihomoApiClient(_settings.value.controllerPort)
+            api.selectProxy(groupName, nodeName).onSuccess {
+                api.getProxies().onSuccess { (groups, nodes) ->
+                    WatchMetaStateHolder.updateProxies(groups, nodes)
+                }
+                _toastMessage.value = "已切换: $nodeName"
+            }.onFailure {
+                _toastMessage.value = it.message ?: "切换失败"
+            }
+        }
+    }
+
+    fun testGroupDelays(groupName: String) {
+        if (_isTestingDelay.value) return
+        val group = runtime.value.groups.firstOrNull { it.name == groupName } ?: return
+        viewModelScope.launch {
+            _isTestingDelay.value = true
+            try {
+                val api = MihomoApiClient(_settings.value.controllerPort)
+                val url = _settings.value.latencyTestUrl
+                group.all.chunked(6).forEach { batch ->
+                    batch.map { nodeName ->
+                        async {
+                            val delay = api.testDelay(nodeName, url)
+                            WatchMetaStateHolder.updateNodeDelay(nodeName, delay)
+                        }
+                    }.awaitAll()
+                }
+                _toastMessage.value = "测速完成"
+            } finally {
+                _isTestingDelay.value = false
+            }
+        }
+    }
+
+    fun setProxyMode(mode: String) {
+        val updated = _settings.value.copy(mode = mode)
+        configRepo.saveSettings(updated)
+        _settings.value = updated
+        if (runtime.value.state == ProxyState.RUNNING) {
+            viewModelScope.launch {
+                MihomoApiClient(updated.controllerPort).patchMode(mode)
+                WatchMetaStateHolder.updateMetadata(
+                    runtime.value.coreVersion,
+                    runtime.value.activeProfileName,
+                    mode
+                )
+            }
+        }
+    }
+
+    fun setSystemProxyEnabled(enabled: Boolean) {
+        val updated = _settings.value.copy(enableSystemProxy = enabled)
+        configRepo.saveSettings(updated)
+        _settings.value = updated
+        if (runtime.value.state == ProxyState.RUNNING) {
+            if (enabled && SystemProxyManager.hasPermission(app)) {
+                val ok = SystemProxyManager.enableGlobalProxy(app, "127.0.0.1", updated.mixedPort)
+                WatchMetaStateHolder.updateState(
+                    ProxyState.RUNNING,
+                    if (ok) "全局代理已开启 (:${updated.mixedPort})" else "本地代理已开启",
+                    systemProxyActive = ok
+                )
+            } else {
+                SystemProxyManager.clearGlobalProxy(app)
+                WatchMetaStateHolder.updateState(
+                    ProxyState.RUNNING,
+                    "仅本地端口 (127.0.0.1:${updated.mixedPort})",
+                    systemProxyActive = false
+                )
+            }
+        }
+    }
+
+    fun setAllowLan(allow: Boolean) {
+        val updated = _settings.value.copy(allowLan = allow)
+        configRepo.saveSettings(updated)
+        _settings.value = updated
+        if (runtime.value.state == ProxyState.RUNNING) {
+            viewModelScope.launch {
+                MihomoApiClient(updated.controllerPort).patchAllowLan(allow)
+            }
+        }
+    }
+
+    fun setMemLimitMb(mb: Int) {
+        val updated = _settings.value.copy(memLimitMb = mb)
+        configRepo.saveSettings(updated)
+        _settings.value = updated
+        _toastMessage.value = "内存上限已设为 ${mb}MB，重载后生效"
+    }
+
+    fun selectProfile(profileId: String) {
+        configRepo.setActiveProfile(profileId)
+        refreshLocalState()
+        if (runtime.value.state == ProxyState.RUNNING) {
+            ProxyForegroundService.reloadProxy(app)
+        }
+        _toastMessage.value = "已切换配置"
+    }
+
+    fun deleteProfile(profileId: String) {
+        if (configRepo.deleteProfile(profileId)) {
+            refreshLocalState()
+            _toastMessage.value = "配置已删除"
+        }
+    }
+
+    fun importSubscriptionUrl(name: String, url: String) {
+        viewModelScope.launch {
+            _toastMessage.value = "正在拉取订阅..."
+            configRepo.importFromSubscriptionUrl(name, url)
+                .onSuccess {
+                    refreshLocalState()
+                    _toastMessage.value = "已导入: ${it.name}"
+                }
+                .onFailure {
+                    _toastMessage.value = it.message ?: "订阅导入失败"
+                }
+        }
+    }
+
+    fun updateSubscription(profileId: String) {
+        viewModelScope.launch {
+            _toastMessage.value = "正在更新订阅..."
+            configRepo.updateSubscription(profileId)
+                .onSuccess {
+                    refreshLocalState()
+                    if (runtime.value.state == ProxyState.RUNNING && _settings.value.activeProfileId == profileId) {
+                        ProxyForegroundService.reloadProxy(app)
+                    }
+                    _toastMessage.value = "订阅已更新"
+                }
+                .onFailure {
+                    _toastMessage.value = it.message ?: "更新失败"
+                }
+        }
+    }
+
+    fun importLocalFileUri(uri: Uri) {
+        viewModelScope.launch {
+            configRepo.importFromUri(uri, fallbackName = "本地文件配置")
+                .onSuccess {
+                    refreshLocalState()
+                    _toastMessage.value = "已导入: ${it.name}"
+                }
+                .onFailure {
+                    _toastMessage.value = it.message ?: "文件导入失败"
+                }
+        }
+    }
+
+    fun startLanImportServer() {
+        stopLanImportServer()
+        val ip = ConfigImportServer.getLocalIpAddress()
+        if (ip == null) {
+            _toastMessage.value = "请先让手表连接 Wi-Fi"
+            return
+        }
+        val url = "http://$ip:${ConfigImportServer.DEFAULT_PORT}"
+        val server = ConfigImportServer(configRepo, ConfigImportServer.DEFAULT_PORT) { msg ->
+            viewModelScope.launch {
+                refreshLocalState()
+                _toastMessage.value = msg
+            }
+        }
+        runCatching {
+            server.start()
+            importServer = server
+            _lanImportUrl.value = url
+            _lanQrBitmap.value = QrCodeGenerator.generate(url, 220)
+        }.onFailure {
+            _toastMessage.value = "局域网服务启动失败: ${it.message}"
+        }
+    }
+
+    fun stopLanImportServer() {
+        runCatching { importServer?.stop() }
+        importServer = null
+        _lanImportUrl.value = null
+        _lanQrBitmap.value = null
+    }
+
+    override fun onCleared() {
+        stopLanImportServer()
+        super.onCleared()
+    }
+}
