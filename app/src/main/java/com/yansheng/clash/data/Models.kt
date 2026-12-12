@@ -29,8 +29,9 @@ data class AppSettings(
     val mode: String = "rule",
     val memLimitMb: Int = 48,
     val activeProfileId: String = "",
-    val latencyTestUrl: String = "http://www.gstatic.com/generate_204",
+    val latencyTestUrl: String = "http://cp.cloudflare.com/generate_204",
     val proxyListTwoColumn: Boolean = false,
+    val proxySortByDelay: Boolean = false,
     val disclaimerAccepted: Boolean = false
 )
 

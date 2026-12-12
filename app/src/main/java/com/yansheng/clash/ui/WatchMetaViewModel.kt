@@ -50,6 +50,11 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
     private val _rules = MutableStateFlow<List<com.yansheng.clash.data.RuleInfo>>(emptyList())
     val rules: StateFlow<List<com.yansheng.clash.data.RuleInfo>> = _rules.asStateFlow()
 
+    private val _selectedGroupName = MutableStateFlow(
+        configRepo.getLastSelectedGroup(_settings.value.activeProfileId)
+    )
+    val selectedGroupName: StateFlow<String> = _selectedGroupName.asStateFlow()
+
     private var importServer: ConfigImportServer? = null
 
     private fun apiClient(): MihomoApiClient {
@@ -60,6 +65,20 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
         val updated = _settings.value.copy(proxyListTwoColumn = twoColumn)
         configRepo.saveSettings(updated)
         _settings.value = updated
+    }
+
+    fun setProxySortByDelay(sort: Boolean) {
+        val updated = _settings.value.copy(proxySortByDelay = sort)
+        configRepo.saveSettings(updated)
+        _settings.value = updated
+    }
+
+    fun selectGroup(groupName: String) {
+        if (groupName.isBlank()) return
+        _selectedGroupName.value = groupName
+        val profileId = _settings.value.activeProfileId
+        configRepo.saveLastSelectedGroup(profileId, groupName)
+        WatchMetaStateHolder.setCurrentGroup(groupName)
     }
 
     fun acceptDisclaimer() {
@@ -83,6 +102,7 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
         val currentSettings = configRepo.getSettings()
         _settings.value = currentSettings
         _profiles.value = configRepo.getProfiles()
+        _selectedGroupName.value = configRepo.getLastSelectedGroup(currentSettings.activeProfileId)
         val activeName = configRepo.getActiveProfile()?.name ?: "未导入配置"
         WatchMetaStateHolder.updatePermission(SystemProxyManager.hasPermission(app))
         WatchMetaStateHolder.updateMetadata(
@@ -115,11 +135,19 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun selectProxyNode(groupName: String, nodeName: String) {
+        selectGroup(groupName)
         viewModelScope.launch {
             val api = apiClient()
+            val profileId = _settings.value.activeProfileId
             api.selectProxy(groupName, nodeName).onSuccess {
+                val cachedDelays = configRepo.getCachedDelays(profileId)
                 api.getProxies().onSuccess { (groups, nodes) ->
-                    WatchMetaStateHolder.updateProxies(groups, nodes)
+                    WatchMetaStateHolder.updateProxies(
+                        groups = groups,
+                        nodes = nodes,
+                        preferredGroupName = groupName,
+                        cachedDelays = cachedDelays
+                    )
                 }
                 _toastMessage.value = "已切换: $nodeName"
             }.onFailure {
@@ -132,8 +160,18 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
         if (runtime.value.state != ProxyState.RUNNING) return
         viewModelScope.launch {
             val api = apiClient()
+            val profileId = _settings.value.activeProfileId
+            val preferredGroup = _selectedGroupName.value.ifBlank {
+                configRepo.getLastSelectedGroup(profileId)
+            }
+            val cachedDelays = configRepo.getCachedDelays(profileId)
             api.getProxies().onSuccess { (groups, nodes) ->
-                WatchMetaStateHolder.updateProxies(groups, nodes)
+                WatchMetaStateHolder.updateProxies(
+                    groups = groups,
+                    nodes = nodes,
+                    preferredGroupName = preferredGroup,
+                    cachedDelays = cachedDelays
+                )
             }
         }
     }
@@ -145,30 +183,41 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
             _isTestingDelay.value = true
             try {
                 val api = apiClient()
+                val profileId = _settings.value.activeProfileId
                 // 对齐 Clash Meta 标准：使用 Cloudflare 全球 Anycast 204 + 5000ms 超时，降低冷握手误超时
                 val url = "http://cp.cloudflare.com/generate_204"
                 val groupResult = api.testGroupDelay(groupName, url, timeoutMs = 5000)
                 if (groupResult.isSuccess) {
                     val delays = groupResult.getOrThrow()
-                    group.all.forEach { nodeName ->
-                        WatchMetaStateHolder.updateNodeDelay(nodeName, delays[nodeName] ?: 0)
-                    }
-                    // 测速完同步拉取最新 /proxies，更新嵌套策略组（故障转移/负载均衡）的真实延迟
+                    val resultMap = group.all.associateWith { nodeName -> delays[nodeName] ?: 0 }
+                    WatchMetaStateHolder.updateNodeDelaysBatch(resultMap)
+                    configRepo.mergeAndSaveCachedDelays(profileId, resultMap)
+                    // 测速完同步拉取最新 /proxies，更新嵌套策略组（故障转移/负载均衡）的真实延迟，同时保留刚测出的结果
+                    val cachedDelays = configRepo.getCachedDelays(profileId)
                     api.getProxies().onSuccess { (groups, nodes) ->
-                        WatchMetaStateHolder.updateProxies(groups, nodes)
+                        WatchMetaStateHolder.updateProxies(
+                            groups = groups,
+                            nodes = nodes,
+                            preferredGroupName = groupName,
+                            cachedDelays = cachedDelays
+                        )
                     }
-                    val okCount = delays.values.count { it > 0 }
+                    val okCount = resultMap.values.count { it > 0 }
                     _toastMessage.value = "测速完成 ($okCount/${group.all.size} 可用)"
                 } else {
+                    val collected = java.util.concurrent.ConcurrentHashMap<String, Int>()
                     group.all.chunked(8).forEach { batch ->
                         batch.map { nodeName ->
                             async {
                                 val delay = api.testDelay(nodeName, url, timeoutMs = 5000)
+                                collected[nodeName] = delay
                                 WatchMetaStateHolder.updateNodeDelay(nodeName, delay)
                             }
                         }.awaitAll()
                     }
-                    _toastMessage.value = "测速完成"
+                    configRepo.mergeAndSaveCachedDelays(profileId, collected)
+                    val okCount = collected.values.count { it > 0 }
+                    _toastMessage.value = "测速完成 ($okCount/${group.all.size} 可用)"
                 }
             } finally {
                 _isTestingDelay.value = false

@@ -220,6 +220,29 @@ class ConfigRepository(private val context: Context) {
         return generated
     }
 
+    fun getLastSelectedGroup(profileId: String): String {
+        if (profileId.isBlank()) return ""
+        return prefs.getString("${KEY_LAST_GROUP_PREFIX}$profileId", null).orEmpty()
+    }
+
+    fun saveLastSelectedGroup(profileId: String, groupName: String) {
+        if (profileId.isBlank() || groupName.isBlank()) return
+        prefs.edit().putString("${KEY_LAST_GROUP_PREFIX}$profileId", groupName).apply()
+    }
+
+    fun getCachedDelays(profileId: String): Map<String, Int> {
+        if (profileId.isBlank()) return emptyMap()
+        val raw = prefs.getString("${KEY_DELAY_CACHE_PREFIX}$profileId", null) ?: return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, Int>>(raw) }.getOrDefault(emptyMap())
+    }
+
+    fun mergeAndSaveCachedDelays(profileId: String, updates: Map<String, Int>) {
+        if (profileId.isBlank() || updates.isEmpty()) return
+        val merged = getCachedDelays(profileId).toMutableMap()
+        merged.putAll(updates)
+        prefs.edit().putString("${KEY_DELAY_CACHE_PREFIX}$profileId", json.encodeToString(merged)).apply()
+    }
+
     suspend fun importFromYamlContent(
         name: String,
         yamlContent: String,
@@ -295,7 +318,7 @@ class ConfigRepository(private val context: Context) {
             "port", "socks-port", "redir-port", "tproxy-port", "mixed-port",
             "allow-lan", "bind-address", "mode", "log-level", "ipv6",
             "external-controller", "secret", "unified-delay", "tcp-concurrent",
-            "geodata-mode", "geodata-loader", "geo-auto-update", "tun"
+            "geodata-mode", "geodata-loader", "geo-auto-update", "tun", "profile"
         )
 
         val lines = rawYaml.replace("\r\n", "\n").split("\n")
@@ -338,6 +361,9 @@ class ConfigRepository(private val context: Context) {
             appendLine("geo-auto-update: false")
             appendLine("external-controller: 127.0.0.1:${settings.controllerPort}")
             appendLine("secret: \"${getControllerSecret()}\"")
+            appendLine("profile:")
+            appendLine("  store-selected: true")
+            appendLine("  store-fake-ip: true")
             appendLine("tun:")
             appendLine("  enable: false")
             appendLine()
@@ -378,6 +404,8 @@ class ConfigRepository(private val context: Context) {
         private const val KEY_PROFILES = "proxy_profiles_json"
         private const val KEY_GEO_ASSETS_VER = "geo_assets_version_code"
         private const val KEY_CONTROLLER_SECRET = "controller_secret_token"
+        private const val KEY_LAST_GROUP_PREFIX = "last_selected_group_"
+        private const val KEY_DELAY_CACHE_PREFIX = "cached_delays_"
         private const val LEGACY_BUILTIN_ID = "builtin_default"
     }
 }

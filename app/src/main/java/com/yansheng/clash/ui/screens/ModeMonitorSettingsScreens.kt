@@ -320,9 +320,7 @@ fun MonitorScreen(viewModel: WatchMetaViewModel) {
                             MaterialTheme.colorScheme.error
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis
+                        }
                     )
                 }
             }

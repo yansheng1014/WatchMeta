@@ -21,10 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -56,12 +53,12 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
     val snap by viewModel.runtime.collectAsState()
     val settings by viewModel.settings.collectAsState()
     val isTesting by viewModel.isTestingDelay.collectAsState()
+    val savedGroupName by viewModel.selectedGroupName.collectAsState()
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
     val haptic = LocalHapticFeedback.current
 
-    var selectedGroupIndex by remember(snap.activeProfileName) { mutableIntStateOf(0) }
-    var sortByDelay by remember { mutableStateOf(false) }
+    val sortByDelay = settings.proxySortByDelay
 
     LaunchedEffect(snap.state, snap.activeProfileName) {
         if (snap.state == ProxyState.RUNNING) {
@@ -70,7 +67,12 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
     }
 
     val groups = snap.groups
-    val activeGroup = groups.getOrNull(selectedGroupIndex.coerceIn(0, (groups.size - 1).coerceAtLeast(0)))
+    val selectedGroupIndex = remember(groups, savedGroupName, snap.currentGroup) {
+        val targetName = savedGroupName.ifBlank { snap.currentGroup }
+        val idx = groups.indexOfFirst { it.name == targetName }
+        if (idx >= 0) idx else 0
+    }
+    val activeGroup = groups.getOrNull(selectedGroupIndex)
     val displayNodes = remember(activeGroup, snap.nodes, sortByDelay) {
         val raw = activeGroup?.all.orEmpty()
         if (!sortByDelay) raw
@@ -152,7 +154,10 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
                 if (groups.size > 1) {
                     item {
                         FilledTonalButton(
-                            onClick = { selectedGroupIndex = (selectedGroupIndex + 1) % groups.size },
+                            onClick = {
+                                val nextGroup = groups[(selectedGroupIndex + 1) % groups.size]
+                                viewModel.selectGroup(nextGroup.name)
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .transformedHeight(this, transformationSpec),
@@ -206,7 +211,7 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
                         }
 
                         Card(
-                            onClick = { sortByDelay = !sortByDelay },
+                            onClick = { viewModel.setProxySortByDelay(!sortByDelay) },
                             modifier = Modifier
                                 .weight(1f)
                                 .height(38.dp),

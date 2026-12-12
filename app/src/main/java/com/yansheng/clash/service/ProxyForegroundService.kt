@@ -248,8 +248,16 @@ class ProxyForegroundService : Service() {
     }
 
     private suspend fun refreshProxiesAndNotify() {
+        val profileId = configRepo.getSettings().activeProfileId
+        val preferredGroup = configRepo.getLastSelectedGroup(profileId)
+        val cachedDelays = configRepo.getCachedDelays(profileId)
         apiClient.getProxies().onSuccess { (groups, nodes) ->
-            WatchMetaStateHolder.updateProxies(groups, nodes)
+            WatchMetaStateHolder.updateProxies(
+                groups = groups,
+                nodes = nodes,
+                preferredGroupName = preferredGroup,
+                cachedDelays = cachedDelays
+            )
         }
         val snap = WatchMetaStateHolder.snapshot.value
         val detail = "${snap.currentNode} · ${formatMode(snap.mode)}"
