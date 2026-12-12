@@ -148,7 +148,7 @@ class ProxyForegroundService : Service() {
 
             // 3. 拉起 libmihomo.so 进程
             WatchMetaStateHolder.updateState(ProxyState.STARTING, "正在启动 Clash Meta 内核...")
-            apiClient = MihomoApiClient(settings.controllerPort)
+            apiClient = MihomoApiClient(settings.controllerPort, configRepo.getControllerSecret())
             val startRes = processManager.start(
                 homeDir = configRepo.mihomoHomeDir,
                 configFile = runtimeConfig,

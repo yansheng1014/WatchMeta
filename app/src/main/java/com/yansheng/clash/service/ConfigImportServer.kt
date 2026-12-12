@@ -49,6 +49,7 @@ class ConfigImportServer(
     private fun readRawUtf8Body(session: IHTTPSession): String {
         val contentLength = session.headers["content-length"]?.toIntOrNull() ?: 0
         if (contentLength <= 0) return ""
+        require(contentLength <= MAX_UPLOAD_BYTES) { "配置文件过大（上限 10MB）" }
         val buf = ByteArray(contentLength)
         var readTotal = 0
         val input = session.inputStream
@@ -221,6 +222,7 @@ class ConfigImportServer(
 
     companion object {
         const val DEFAULT_PORT = 8088
+        private const val MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
         fun getLocalIpAddress(): String? {
             return runCatching {

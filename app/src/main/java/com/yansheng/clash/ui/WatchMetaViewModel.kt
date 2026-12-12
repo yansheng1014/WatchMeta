@@ -52,6 +52,10 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
 
     private var importServer: ConfigImportServer? = null
 
+    private fun apiClient(): MihomoApiClient {
+        return MihomoApiClient(_settings.value.controllerPort, configRepo.getControllerSecret())
+    }
+
     fun setProxyTwoColumn(twoColumn: Boolean) {
         val updated = _settings.value.copy(proxyListTwoColumn = twoColumn)
         configRepo.saveSettings(updated)
@@ -70,7 +74,7 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         viewModelScope.launch {
-            MihomoApiClient(_settings.value.controllerPort).getRules()
+            apiClient().getRules()
                 .onSuccess { _rules.value = it }
         }
     }
@@ -112,7 +116,7 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectProxyNode(groupName: String, nodeName: String) {
         viewModelScope.launch {
-            val api = MihomoApiClient(_settings.value.controllerPort)
+            val api = apiClient()
             api.selectProxy(groupName, nodeName).onSuccess {
                 api.getProxies().onSuccess { (groups, nodes) ->
                     WatchMetaStateHolder.updateProxies(groups, nodes)
@@ -127,7 +131,7 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
     fun refreshProxiesFromCore() {
         if (runtime.value.state != ProxyState.RUNNING) return
         viewModelScope.launch {
-            val api = MihomoApiClient(_settings.value.controllerPort)
+            val api = apiClient()
             api.getProxies().onSuccess { (groups, nodes) ->
                 WatchMetaStateHolder.updateProxies(groups, nodes)
             }
@@ -140,7 +144,7 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             _isTestingDelay.value = true
             try {
-                val api = MihomoApiClient(_settings.value.controllerPort)
+                val api = apiClient()
                 // 对齐 Clash Meta 标准：使用 Cloudflare 全球 Anycast 204 + 5000ms 超时，降低冷握手误超时
                 val url = "http://cp.cloudflare.com/generate_204"
                 val groupResult = api.testGroupDelay(groupName, url, timeoutMs = 5000)
@@ -178,7 +182,7 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
         _settings.value = updated
         if (runtime.value.state == ProxyState.RUNNING) {
             viewModelScope.launch {
-                MihomoApiClient(updated.controllerPort).patchMode(mode)
+                apiClient().patchMode(mode)
                 WatchMetaStateHolder.updateMetadata(
                     runtime.value.coreVersion,
                     runtime.value.activeProfileName,
@@ -217,7 +221,7 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
         _settings.value = updated
         if (runtime.value.state == ProxyState.RUNNING) {
             viewModelScope.launch {
-                MihomoApiClient(updated.controllerPort).patchAllowLan(allow)
+                apiClient().patchAllowLan(allow)
             }
         }
     }
@@ -260,22 +264,43 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updateAllSubscriptions() {
-        val subs = _profiles.value.filter { !it.subscriptionUrl.isNullOrBlank() }
-        if (subs.isEmpty()) {
-            _toastMessage.value = "暂无订阅链接配置（本地 YAML 需重新导入）"
+        val allProfiles = _profiles.value
+        if (allProfiles.isEmpty()) {
+            _toastMessage.value = "请先导入配置"
             return
         }
         viewModelScope.launch {
-            _toastMessage.value = "正在更新 ${subs.size} 个订阅..."
-            var ok = 0
-            subs.forEach { p ->
-                if (configRepo.updateSubscription(p.id).isSuccess) ok++
+            _toastMessage.value = "正在更新配置与规则集..."
+            var subOk = 0
+            var fileOk = 0
+            allProfiles.forEach { p ->
+                when {
+                    !p.subscriptionUrl.isNullOrBlank() -> {
+                        if (configRepo.updateSubscription(p.id).isSuccess) subOk++
+                    }
+                    !p.sourceFilePath.isNullOrBlank() -> {
+                        if (configRepo.refreshLocalFileProfile(p.id).isSuccess) fileOk++
+                    }
+                }
+            }
+            var providerOk = 0
+            if (runtime.value.state == ProxyState.RUNNING) {
+                providerOk = apiClient().updateAllProviders()
+                refreshProxiesFromCore()
             }
             refreshLocalState()
-            if (ok > 0 && runtime.value.state == ProxyState.RUNNING) {
+            if ((subOk + fileOk) > 0 && runtime.value.state == ProxyState.RUNNING) {
                 ProxyForegroundService.reloadProxy(app)
             }
-            _toastMessage.value = "订阅更新完成 ($ok/${subs.size})"
+            val total = subOk + fileOk + providerOk
+            _toastMessage.value = when {
+                total > 0 -> "更新完成（订阅 $subOk · 文件 $fileOk · 集 $providerOk）"
+                runtime.value.state == ProxyState.RUNNING -> {
+                    ProxyForegroundService.reloadProxy(app)
+                    "已重载当前配置（纯本地文件可长按覆盖或绑定链接）"
+                }
+                else -> "纯本地 YAML 请长按配置选择「覆盖更新」或「绑定订阅链接」"
+            }
         }
     }
 
@@ -318,7 +343,12 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
             runCatching {
                 val content = file.readText(Charsets.UTF_8)
                 val name = file.name.replace(Regex("\\.(yaml|yml|txt)$", RegexOption.IGNORE_CASE), "")
-                configRepo.importFromYamlContent(name, content, existingId = replaceProfileId).getOrThrow()
+                configRepo.importFromYamlContent(
+                    name = name,
+                    yamlContent = content,
+                    existingId = replaceProfileId,
+                    sourceFilePath = file.absolutePath
+                ).getOrThrow()
             }.onSuccess {
                 refreshLocalState()
                 if (replaceProfileId != null && runtime.value.state == ProxyState.RUNNING &&

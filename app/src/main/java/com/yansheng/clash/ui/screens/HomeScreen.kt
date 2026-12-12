@@ -259,7 +259,7 @@ fun HomeScreen(
                         .transformedHeight(this, transformationSpec),
                     transformation = SurfaceTransformation(transformationSpec),
                     icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
-                    label = { Text("设置与防断网") }
+                    label = { Text("系统设置") }
                 )
             }
         }

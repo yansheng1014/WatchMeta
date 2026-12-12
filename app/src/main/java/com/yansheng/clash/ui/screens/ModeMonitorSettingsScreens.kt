@@ -340,7 +340,6 @@ fun SettingsScreen(
     val snap by viewModel.runtime.collectAsState()
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
-    val currentSysProxy = SystemProxyManager.getCurrentProxySummary(context)
 
     ScreenScaffold(
         scrollState = listState,
@@ -358,54 +357,39 @@ fun SettingsScreen(
                         .fillMaxWidth()
                         .transformedHeight(this, transformationSpec),
                     transformation = SurfaceTransformation(transformationSpec)
-                ) { Text("国行免 VPN 授权") }
+                ) { Text("系统设置") }
             }
 
-            item {
-                val cmdText = "adb shell pm grant com.yansheng.clash android.permission.WRITE_SECURE_SETTINGS"
-                Card(
-                    onClick = {
-                        val cm = context.getSystemService(android.content.ClipboardManager::class.java)
-                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("adb_grant", cmdText))
-                        android.widget.Toast.makeText(context, "已复制授权命令", android.widget.Toast.LENGTH_SHORT).show()
-                        viewModel.refreshLocalState()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .transformedHeight(this, transformationSpec),
-                    transformation = SurfaceTransformation(transformationSpec)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            text = if (snap.hasSecureSettingsPermission) "✓ 全局代理权限已就绪" else "⚠ 需执行一次 ADB 授权",
-                            color = if (snap.hasSecureSettingsPermission) {
-                                MaterialTheme.colorScheme.secondary
-                            } else {
-                                MaterialTheme.colorScheme.tertiary
-                            },
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                        Text(
-                            text = cmdText,
-                            style = MaterialTheme.typography.bodyExtraSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "点击卡片复制命令 · 当前: $currentSysProxy",
-                            style = MaterialTheme.typography.bodyExtraSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+            // 仅在未授予全局代理权限时展示授权命令复制卡片，已授权后保持界面极简清爽
+            if (!snap.hasSecureSettingsPermission) {
+                item {
+                    val cmdText = "adb shell pm grant com.yansheng.clash android.permission.WRITE_SECURE_SETTINGS"
+                    Card(
+                        onClick = {
+                            val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("adb_grant", cmdText))
+                            android.widget.Toast.makeText(context, "已复制授权命令", android.widget.Toast.LENGTH_SHORT).show()
+                            viewModel.refreshLocalState()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, transformationSpec),
+                        transformation = SurfaceTransformation(transformationSpec)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = "⚠ 未授予全局代理权限",
+                                color = MaterialTheme.colorScheme.tertiary,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            Text(
+                                text = "点击复制一次授权命令",
+                                style = MaterialTheme.typography.bodyExtraSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
-            }
-
-            item {
-                ListHeader(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .transformedHeight(this, transformationSpec),
-                    transformation = SurfaceTransformation(transformationSpec)
-                ) { Text("安全与性能") }
             }
 
             item {
@@ -417,7 +401,7 @@ fun SettingsScreen(
                     transformation = SurfaceTransformation(transformationSpec),
                     icon = { Icon(Icons.Rounded.CleaningServices, contentDescription = null) },
                     label = { Text("一键恢复直连") },
-                    secondaryLabel = { Text("立即清空系统残留代理") }
+                    secondaryLabel = { Text("重置系统代理为直连状态") }
                 )
             }
 
@@ -449,8 +433,8 @@ fun SettingsScreen(
                         .transformedHeight(this, transformationSpec),
                     transformation = SurfaceTransformation(transformationSpec),
                     icon = { Icon(Icons.Rounded.Info, contentDescription = null) },
-                    label = { Text("关于与免责声明") },
-                    secondaryLabel = { Text("版本信息与隐私条款") }
+                    label = { Text("关于应用") },
+                    secondaryLabel = { Text("版本信息与协议条款") }
                 )
             }
         }

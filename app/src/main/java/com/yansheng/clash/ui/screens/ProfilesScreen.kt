@@ -298,11 +298,8 @@ fun ProfilesScreen(
                         .transformedHeight(this, transformationSpec),
                     transformation = SurfaceTransformation(transformationSpec),
                     icon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
-                    label = { Text("更新全部订阅") },
-                    secondaryLabel = {
-                        val subCount = profiles.count { !it.subscriptionUrl.isNullOrBlank() }
-                        Text(if (subCount > 0) "拉取 $subCount 个订阅最新节点" else "需先通过订阅链接导入")
-                    }
+                    label = { Text("更新全部配置") },
+                    secondaryLabel = { Text("订阅 / 本地源文件 / 规则集") }
                 )
             }
 

@@ -27,15 +27,30 @@ import java.util.concurrent.TimeUnit
  * 与本地 Clash Meta (mihomo) External Controller (127.0.0.1:9090) 通信的客户端。
  * 强制使用 Proxy.NO_PROXY，避免受系统全局 HTTP 代理影响造成回环。
  */
-class MihomoApiClient(private val controllerPort: Int = 9090) {
+class MihomoApiClient(
+    private val controllerPort: Int = 9090,
+    private val secret: String = ""
+) {
 
     private val baseUrl = "http://127.0.0.1:$controllerPort"
     private val wsBaseUrl = "ws://127.0.0.1:$controllerPort"
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
+    private fun OkHttpClient.Builder.withAuth(): OkHttpClient.Builder = apply {
+        if (secret.isNotBlank()) {
+            addInterceptor { chain ->
+                val req = chain.request().newBuilder()
+                    .header("Authorization", "Bearer $secret")
+                    .build()
+                chain.proceed(req)
+            }
+        }
+    }
+
     private val client = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
+        .withAuth()
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
@@ -43,12 +58,14 @@ class MihomoApiClient(private val controllerPort: Int = 9090) {
     // 整组并发测速专用客户端：允许更长读取超时，避免大节点组被提前掐断
     private val delayClient = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
+        .withAuth()
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
     private val wsClient = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
+        .withAuth()
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
@@ -229,6 +246,41 @@ class MihomoApiClient(private val controllerPort: Int = 9090) {
                 )
             }
         }
+    }
+
+    /**
+     * 更新 Clash Meta 内所有远程 proxy-providers 与 rule-providers（支持纯本地 YAML 中的远程订阅/规则集更新）。
+     */
+    suspend fun updateAllProviders(): Int = withContext(Dispatchers.IO) {
+        var updatedCount = 0
+        val emptyBody = ByteArray(0).toRequestBody(null)
+        for (kind in listOf("proxies", "rules")) {
+            runCatching {
+                val listReq = Request.Builder().url("$baseUrl/providers/$kind").get().build()
+                val body = client.newCall(listReq).execute().use { resp ->
+                    if (!resp.isSuccessful) return@runCatching
+                    resp.body?.string().orEmpty()
+                }
+                val providers = json.parseToJsonElement(body).jsonObject["providers"]?.jsonObject
+                    ?: return@runCatching
+                for ((name, elem) in providers) {
+                    val vehicle = elem.jsonObject["vehicleType"]?.jsonPrimitive?.content.orEmpty()
+                    if (vehicle.equals("HTTP", ignoreCase = true) || vehicle.equals("File", ignoreCase = true)) {
+                        val enc = URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+                        val putReq = Request.Builder()
+                            .url("$baseUrl/providers/$kind/$enc")
+                            .put(emptyBody)
+                            .build()
+                        runCatching {
+                            delayClient.newCall(putReq).execute().use { r ->
+                                if (r.isSuccessful) updatedCount++
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        updatedCount
     }
 
     fun openTrafficWebSocket(onTraffic: (up: Long, down: Long) -> Unit): WebSocket {

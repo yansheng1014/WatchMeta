@@ -212,10 +212,19 @@ class ConfigRepository(private val context: Context) {
         return importFromSubscriptionUrl(target.name, url, existingId = target.id)
     }
 
+    fun getControllerSecret(): String {
+        val existing = prefs.getString(KEY_CONTROLLER_SECRET, null)
+        if (!existing.isNullOrBlank()) return existing
+        val generated = UUID.randomUUID().toString().replace("-", "")
+        prefs.edit().putString(KEY_CONTROLLER_SECRET, generated).apply()
+        return generated
+    }
+
     suspend fun importFromYamlContent(
         name: String,
         yamlContent: String,
-        existingId: String? = null
+        existingId: String? = null,
+        sourceFilePath: String? = null
     ): Result<ProxyProfile> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -232,6 +241,7 @@ class ConfigRepository(private val context: Context) {
                     name = finalName,
                     sourceType = old?.sourceType ?: ProfileSourceType.LOCAL_FILE,
                     subscriptionUrl = old?.subscriptionUrl,
+                    sourceFilePath = sourceFilePath ?: old?.sourceFilePath,
                     fileName = fileName,
                     updatedAt = System.currentTimeMillis()
                 )
@@ -240,6 +250,19 @@ class ConfigRepository(private val context: Context) {
                 profile
             }
         }
+
+    suspend fun refreshLocalFileProfile(profileId: String): Result<ProxyProfile> = withContext(Dispatchers.IO) {
+        runCatching {
+            val target = getProfiles().firstOrNull { it.id == profileId }
+                ?: throw IllegalArgumentException("配置不存在")
+            val srcPath = target.sourceFilePath
+                ?: throw IllegalStateException("该配置未关联本机源文件路径")
+            val srcFile = File(srcPath)
+            require(srcFile.exists() && srcFile.canRead()) { "源文件不存在或无权读取" }
+            val content = srcFile.readText(Charsets.UTF_8)
+            importFromYamlContent(target.name, content, existingId = target.id, sourceFilePath = srcPath).getOrThrow()
+        }
+    }
 
     suspend fun bindSubscriptionUrl(profileId: String, url: String): Result<ProxyProfile> {
         val target = getProfiles().firstOrNull { it.id == profileId }
@@ -314,6 +337,7 @@ class ConfigRepository(private val context: Context) {
             appendLine("geodata-loader: standard")
             appendLine("geo-auto-update: false")
             appendLine("external-controller: 127.0.0.1:${settings.controllerPort}")
+            appendLine("secret: \"${getControllerSecret()}\"")
             appendLine("tun:")
             appendLine("  enable: false")
             appendLine()
@@ -353,6 +377,7 @@ class ConfigRepository(private val context: Context) {
         private const val KEY_SETTINGS = "app_settings_json"
         private const val KEY_PROFILES = "proxy_profiles_json"
         private const val KEY_GEO_ASSETS_VER = "geo_assets_version_code"
+        private const val KEY_CONTROLLER_SECRET = "controller_secret_token"
         private const val LEGACY_BUILTIN_ID = "builtin_default"
     }
 }
