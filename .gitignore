@@ -10,4 +10,8 @@
 .cxx
 *.jks
 *.keystore
+*.p12
+*.apk
+*.aab
 app/src/main/jniLibs/
+app/src/main/assets/mihomo/

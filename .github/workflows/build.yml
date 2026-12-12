@@ -3,6 +3,11 @@ name: Build WatchMeta (Wear OS)
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'LICENSE'
+      - 'docs/**'
   workflow_dispatch:
     inputs:
       mihomo_version:
