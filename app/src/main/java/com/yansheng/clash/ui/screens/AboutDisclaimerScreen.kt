@@ -48,14 +48,20 @@ import com.yansheng.clash.BuildConfig
 fun AboutScreen(
     onOpenLicense: () -> Unit,
     onOpenPrivacy: () -> Unit,
-    onOpenDisclaimer: () -> Unit
+    onOpenDisclaimer: () -> Unit,
+    onBack: () -> Unit
 ) {
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
 
     ScreenScaffold(
         scrollState = listState,
-        contentPadding = PaddingValues(top = 52.dp, bottom = 88.dp, start = 14.dp, end = 14.dp)
+        contentPadding = PaddingValues(top = 52.dp, bottom = 96.dp, start = 14.dp, end = 14.dp),
+        edgeButton = {
+            EdgeButton(onClick = onBack) {
+                Text("返回")
+            }
+        }
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
@@ -154,7 +160,10 @@ fun AboutScreen(
  * 独立长文阅读页（开源许可 / 隐私协议 / 免责声明），底部留足 92dp 滚动余量确保末行可滑至表盘中央。
  */
 @Composable
-fun LegalDocScreen(docType: String) {
+fun LegalDocScreen(
+    docType: String,
+    onBack: () -> Unit
+) {
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
 
@@ -188,7 +197,12 @@ fun LegalDocScreen(docType: String) {
 
     ScreenScaffold(
         scrollState = listState,
-        contentPadding = PaddingValues(top = 52.dp, bottom = 92.dp, start = 18.dp, end = 18.dp)
+        contentPadding = PaddingValues(top = 52.dp, bottom = 96.dp, start = 18.dp, end = 18.dp),
+        edgeButton = {
+            EdgeButton(onClick = onBack) {
+                Text("返回")
+            }
+        }
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,

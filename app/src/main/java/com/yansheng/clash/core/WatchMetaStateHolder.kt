@@ -60,6 +60,51 @@ object WatchMetaStateHolder {
         }
     }
 
+    private val builtinPolicies = setOf("DIRECT", "REJECT", "REJECT-DROP", "PASS")
+
+    private fun resolveGroupDelay(
+        name: String,
+        groupMap: Map<String, ProxyGroupInfo>,
+        nodes: Map<String, ProxyNodeInfo>,
+        visited: MutableSet<String> = mutableSetOf()
+    ): Int {
+        if (name.uppercase() in builtinPolicies) return -1
+        if (!visited.add(name)) return -1
+        val subGroup = groupMap[name]
+        if (subGroup != null) {
+            val cur = subGroup.current
+            if (cur.isNotBlank()) {
+                val childDelay = resolveGroupDelay(cur, groupMap, nodes, visited)
+                if (childDelay >= 0) return childDelay
+            }
+            return nodes[name]?.delayMs ?: -1
+        }
+        return nodes[name]?.delayMs ?: -1
+    }
+
+    private fun backfillGroupDelays(
+        groups: List<ProxyGroupInfo>,
+        nodes: Map<String, ProxyNodeInfo>
+    ): Map<String, ProxyNodeInfo> {
+        if (groups.isEmpty()) return nodes
+        val groupMap = groups.associateBy { it.name }
+        val result = nodes.toMutableMap()
+        for (group in groups) {
+            val existing = result[group.name] ?: continue
+            if (group.current.uppercase() in builtinPolicies) {
+                if (existing.delayMs != -1) {
+                    result[group.name] = existing.copy(delayMs = -1)
+                }
+                continue
+            }
+            val resolved = resolveGroupDelay(group.name, groupMap, result)
+            if (resolved >= 0 && resolved != existing.delayMs) {
+                result[group.name] = existing.copy(delayMs = resolved)
+            }
+        }
+        return result
+    }
+
     fun updateProxies(
         groups: List<ProxyGroupInfo>,
         nodes: Map<String, ProxyNodeInfo>,
@@ -67,8 +112,9 @@ object WatchMetaStateHolder {
         cachedDelays: Map<String, Int> = emptyMap()
     ) {
         _snapshot.update { old ->
-            val mergedNodes = nodes.mapValues { (name, fresh) ->
+            val mergedRaw = nodes.mapValues { (name, fresh) ->
                 val resolvedDelay = when {
+                    name.uppercase() in builtinPolicies -> -1
                     fresh.delayMs > 0 -> fresh.delayMs
                     (old.nodes[name]?.delayMs ?: -1) >= 0 -> old.nodes[name]!!.delayMs
                     cachedDelays.containsKey(name) -> cachedDelays[name] ?: -1
@@ -76,11 +122,12 @@ object WatchMetaStateHolder {
                 }
                 if (resolvedDelay != fresh.delayMs) fresh.copy(delayMs = resolvedDelay) else fresh
             }
+            val mergedNodes = backfillGroupDelays(groups, mergedRaw)
             val primaryGroup = groups.firstOrNull { preferredGroupName.isNotBlank() && it.name == preferredGroupName }
                 ?: groups.firstOrNull { it.name == old.currentGroup }
                 ?: groups.firstOrNull()
             val curNode = primaryGroup?.current ?: "DIRECT"
-            val curDelay = mergedNodes[curNode]?.delayMs ?: -1
+            val curDelay = if (curNode.uppercase() in builtinPolicies) -1 else (mergedNodes[curNode]?.delayMs ?: -1)
             old.copy(
                 groups = groups,
                 nodes = mergedNodes,
@@ -95,7 +142,7 @@ object WatchMetaStateHolder {
         _snapshot.update { old ->
             val target = old.groups.firstOrNull { it.name == groupName } ?: return@update old
             val curNode = target.current.ifBlank { "DIRECT" }
-            val curDelay = old.nodes[curNode]?.delayMs ?: -1
+            val curDelay = if (curNode.uppercase() in builtinPolicies) -1 else (old.nodes[curNode]?.delayMs ?: -1)
             old.copy(
                 currentGroup = target.name,
                 currentNode = curNode,
@@ -107,14 +154,21 @@ object WatchMetaStateHolder {
     fun updateNodeDelaysBatch(updates: Map<String, Int>) {
         if (updates.isEmpty()) return
         _snapshot.update { old ->
-            val updatedNodes = old.nodes.toMutableMap()
+            val rawNodes = old.nodes.toMutableMap()
             updates.forEach { (nodeName, delayMs) ->
-                val existing = updatedNodes[nodeName]
+                val existing = rawNodes[nodeName]
                 if (existing != null) {
-                    updatedNodes[nodeName] = existing.copy(delayMs = delayMs)
+                    rawNodes[nodeName] = existing.copy(
+                        delayMs = if (nodeName.uppercase() in builtinPolicies) -1 else delayMs
+                    )
                 }
             }
-            val newCurDelay = updates[old.currentNode] ?: old.currentNodeDelayMs
+            val updatedNodes = backfillGroupDelays(old.groups, rawNodes)
+            val newCurDelay = if (old.currentNode.uppercase() in builtinPolicies) {
+                -1
+            } else {
+                updatedNodes[old.currentNode]?.delayMs ?: old.currentNodeDelayMs
+            }
             old.copy(
                 nodes = updatedNodes,
                 currentNodeDelayMs = newCurDelay

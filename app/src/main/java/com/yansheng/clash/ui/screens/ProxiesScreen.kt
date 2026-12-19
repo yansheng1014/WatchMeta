@@ -14,7 +14,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Sort
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.runtime.Composable
@@ -31,10 +30,9 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
-import androidx.wear.compose.material3.Button
-import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
+import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
@@ -84,7 +82,39 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
 
     ScreenScaffold(
         scrollState = listState,
-        contentPadding = PaddingValues(top = 52.dp, bottom = 84.dp, start = 10.dp, end = 10.dp)
+        contentPadding = PaddingValues(top = 52.dp, bottom = 96.dp, start = 10.dp, end = 10.dp),
+        edgeButton = {
+            when {
+                snap.state != ProxyState.RUNNING -> {
+                    EdgeButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            viewModel.toggleProxy()
+                        }
+                    ) {
+                        Text("开启代理")
+                    }
+                }
+                activeGroup != null -> {
+                    EdgeButton(
+                        enabled = !isTesting,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            viewModel.testGroupDelays(activeGroup.name)
+                        }
+                    ) {
+                        Text(if (isTesting) "测速中..." else "整组测速")
+                    }
+                }
+                else -> {
+                    EdgeButton(
+                        onClick = { viewModel.reloadProxy() }
+                    ) {
+                        Text("重载内核")
+                    }
+                }
+            }
+        }
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
@@ -128,29 +158,7 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
                     )
                 }
             } else {
-                // 1. 顶部第一顺位：整组测速按钮（符合逻辑，打开节点页即可一键测速）
-                item {
-                    Button(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            viewModel.testGroupDelays(activeGroup.name)
-                        },
-                        enabled = !isTesting,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .transformedHeight(this, transformationSpec),
-                        transformation = SurfaceTransformation(transformationSpec),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        icon = { Icon(Icons.Rounded.Speed, contentDescription = null) },
-                        label = { Text(if (isTesting) "正在测速..." else "整组测速") },
-                        secondaryLabel = { Text("${activeGroup.all.size} 个节点 · HTTP 204") }
-                    )
-                }
-
-                // 2. 策略组切换
+                // 1. 策略组切换
                 if (groups.size > 1) {
                     item {
                         FilledTonalButton(
@@ -169,7 +177,7 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
                     }
                 }
 
-                // 3. 等宽居中对称的双操作按钮（单列/双列 + 延迟排序）
+                // 2. 等宽居中对称的双操作按钮（单列/双列 + 延迟排序）
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),

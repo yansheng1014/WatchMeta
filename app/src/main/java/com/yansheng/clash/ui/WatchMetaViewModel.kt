@@ -176,6 +176,30 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private val builtinPolicies = setOf("DIRECT", "REJECT", "REJECT-DROP", "PASS")
+
+    private fun resolveEffectiveDelay(
+        name: String,
+        groupMap: Map<String, com.yansheng.clash.data.ProxyGroupInfo>,
+        directDelays: Map<String, Int>,
+        fallbackDelays: Map<String, Int>,
+        visited: MutableSet<String> = mutableSetOf()
+    ): Int {
+        if (name.uppercase() in builtinPolicies) return -1
+        directDelays[name]?.takeIf { it > 0 }?.let { return it }
+        if (!visited.add(name)) return -1
+        val subGroup = groupMap[name]
+        if (subGroup != null) {
+            val cur = subGroup.current
+            if (cur.isNotBlank()) {
+                val childDelay = resolveEffectiveDelay(cur, groupMap, directDelays, fallbackDelays, visited)
+                if (childDelay >= 0) return childDelay
+            }
+            return directDelays[name] ?: fallbackDelays[name] ?: -1
+        }
+        return directDelays[name] ?: fallbackDelays[name] ?: -1
+    }
+
     fun testGroupDelays(groupName: String) {
         if (_isTestingDelay.value) return
         val group = runtime.value.groups.firstOrNull { it.name == groupName } ?: return
@@ -189,24 +213,39 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
                 val groupResult = api.testGroupDelay(groupName, url, timeoutMs = 5000)
                 if (groupResult.isSuccess) {
                     val delays = groupResult.getOrThrow()
-                    val resultMap = group.all.associateWith { nodeName -> delays[nodeName] ?: 0 }
-                    WatchMetaStateHolder.updateNodeDelaysBatch(resultMap)
-                    configRepo.mergeAndSaveCachedDelays(profileId, resultMap)
-                    // 测速完同步拉取最新 /proxies，更新嵌套策略组（故障转移/负载均衡）的真实延迟，同时保留刚测出的结果
-                    val cachedDelays = configRepo.getCachedDelays(profileId)
-                    api.getProxies().onSuccess { (groups, nodes) ->
-                        WatchMetaStateHolder.updateProxies(
-                            groups = groups,
-                            nodes = nodes,
-                            preferredGroupName = groupName,
-                            cachedDelays = cachedDelays
-                        )
+                    // 先拉取最新 /proxies 以获取自动选择/故障转移子策略组最新的 current 指针
+                    val latestPair = api.getProxies().getOrNull()
+                    val latestGroups = latestPair?.first ?: runtime.value.groups
+                    val latestNodes = latestPair?.second ?: runtime.value.nodes
+                    val groupMap = latestGroups.associateBy { it.name }
+                    val fallbackDelays = latestNodes.mapValues { it.value.delayMs }
+
+                    val resultMap = group.all.associateWith { nodeName ->
+                        when {
+                            nodeName.uppercase() in builtinPolicies -> -1
+                            groupMap.containsKey(nodeName) -> {
+                                resolveEffectiveDelay(nodeName, groupMap, delays, fallbackDelays)
+                            }
+                            else -> delays[nodeName] ?: 0
+                        }
                     }
+                    WatchMetaStateHolder.updateNodeDelaysBatch(resultMap)
+                    val cacheable = resultMap.filterValues { it >= 0 }
+                    configRepo.mergeAndSaveCachedDelays(profileId, cacheable)
+                    val cachedDelays = configRepo.getCachedDelays(profileId)
+                    WatchMetaStateHolder.updateProxies(
+                        groups = latestGroups,
+                        nodes = latestNodes,
+                        preferredGroupName = groupName,
+                        cachedDelays = cachedDelays
+                    )
+                    val testableCount = group.all.count { it.uppercase() !in builtinPolicies }
                     val okCount = resultMap.values.count { it > 0 }
-                    _toastMessage.value = "测速完成 ($okCount/${group.all.size} 可用)"
+                    _toastMessage.value = "测速完成 ($okCount/$testableCount 可用)"
                 } else {
                     val collected = java.util.concurrent.ConcurrentHashMap<String, Int>()
-                    group.all.chunked(8).forEach { batch ->
+                    val testableNodes = group.all.filter { it.uppercase() !in builtinPolicies }
+                    testableNodes.chunked(8).forEach { batch ->
                         batch.map { nodeName ->
                             async {
                                 val delay = api.testDelay(nodeName, url, timeoutMs = 5000)
@@ -217,7 +256,7 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     configRepo.mergeAndSaveCachedDelays(profileId, collected)
                     val okCount = collected.values.count { it > 0 }
-                    _toastMessage.value = "测速完成 ($okCount/${group.all.size} 可用)"
+                    _toastMessage.value = "测速完成 ($okCount/${testableNodes.size} 可用)"
                 }
             } finally {
                 _isTestingDelay.value = false
@@ -291,6 +330,17 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
         _toastMessage.value = "已切换配置"
     }
 
+    fun renameProfile(profileId: String, newName: String) {
+        configRepo.renameProfile(profileId, newName)
+            .onSuccess {
+                refreshLocalState()
+                _toastMessage.value = "已重命名为: ${it.name}"
+            }
+            .onFailure {
+                _toastMessage.value = it.message ?: "重命名失败"
+            }
+    }
+
     fun deleteProfile(profileId: String) {
         if (configRepo.deleteProfile(profileId)) {
             refreshLocalState()
@@ -353,21 +403,70 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun updateSubscription(profileId: String) {
-        viewModelScope.launch {
-            _toastMessage.value = "正在更新订阅..."
-            configRepo.updateSubscription(profileId)
-                .onSuccess {
-                    refreshLocalState()
-                    if (runtime.value.state == ProxyState.RUNNING && _settings.value.activeProfileId == profileId) {
-                        ProxyForegroundService.reloadProxy(app)
-                    }
-                    _toastMessage.value = "订阅已更新"
-                }
-                .onFailure {
-                    _toastMessage.value = it.message ?: "更新失败"
-                }
+    fun updateProfile(profileId: String) {
+        val target = _profiles.value.firstOrNull { it.id == profileId }
+        if (target == null) {
+            _toastMessage.value = "配置不存在"
+            return
         }
+        viewModelScope.launch {
+            when {
+                !target.subscriptionUrl.isNullOrBlank() -> {
+                    _toastMessage.value = "正在更新订阅..."
+                    configRepo.updateSubscription(profileId)
+                        .onSuccess {
+                            val providerOk = if (runtime.value.state == ProxyState.RUNNING) {
+                                apiClient().updateAllProviders()
+                            } else 0
+                            refreshLocalState()
+                            if (runtime.value.state == ProxyState.RUNNING && _settings.value.activeProfileId == profileId) {
+                                ProxyForegroundService.reloadProxy(app)
+                            }
+                            _toastMessage.value = if (providerOk > 0) "订阅已更新（含 $providerOk 个集）" else "订阅已更新"
+                        }
+                        .onFailure {
+                            _toastMessage.value = it.message ?: "更新失败"
+                        }
+                }
+                !target.sourceFilePath.isNullOrBlank() -> {
+                    _toastMessage.value = "正在刷新本地文件..."
+                    configRepo.refreshLocalFileProfile(profileId)
+                        .onSuccess {
+                            val providerOk = if (runtime.value.state == ProxyState.RUNNING) {
+                                apiClient().updateAllProviders()
+                            } else 0
+                            refreshLocalState()
+                            if (runtime.value.state == ProxyState.RUNNING && _settings.value.activeProfileId == profileId) {
+                                ProxyForegroundService.reloadProxy(app)
+                            }
+                            _toastMessage.value = if (providerOk > 0) "本地文件已刷新（含 $providerOk 个集）" else "本地文件已刷新"
+                        }
+                        .onFailure {
+                            _toastMessage.value = it.message ?: "本地源文件读取失败，可覆盖更新"
+                        }
+                }
+                else -> {
+                    if (runtime.value.state == ProxyState.RUNNING) {
+                        val providerOk = apiClient().updateAllProviders()
+                        refreshProxiesFromCore()
+                        if (_settings.value.activeProfileId == profileId) {
+                            ProxyForegroundService.reloadProxy(app)
+                        }
+                        _toastMessage.value = if (providerOk > 0) {
+                            "已刷新 $providerOk 个集（未关联源文件可覆盖/绑定链接）"
+                        } else {
+                            "未关联源文件路径，请使用「覆盖更新文件」或「绑定订阅链接」"
+                        }
+                    } else {
+                        _toastMessage.value = "未关联源文件路径，请使用「覆盖更新文件」或「绑定订阅链接」"
+                    }
+                }
+            }
+        }
+    }
+
+    fun updateSubscription(profileId: String) {
+        updateProfile(profileId)
     }
 
     fun bindSubscriptionUrl(profileId: String, url: String) {
@@ -391,7 +490,11 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             runCatching {
                 val content = file.readText(Charsets.UTF_8)
-                val name = file.name.replace(Regex("\\.(yaml|yml|txt)$", RegexOption.IGNORE_CASE), "")
+                val name = if (replaceProfileId != null) {
+                    ""
+                } else {
+                    file.name.replace(Regex("\\.(yaml|yml|txt)$", RegexOption.IGNORE_CASE), "")
+                }
                 configRepo.importFromYamlContent(
                     name = name,
                     yamlContent = content,

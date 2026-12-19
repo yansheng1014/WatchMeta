@@ -17,7 +17,11 @@ data class ProxyProfile(
     val subscriptionUrl: String? = null,
     val sourceFilePath: String? = null,
     val fileName: String,
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val uploadBytes: Long? = null,
+    val downloadBytes: Long? = null,
+    val totalBytes: Long? = null,
+    val expireTimestamp: Long? = null
 )
 
 @Serializable

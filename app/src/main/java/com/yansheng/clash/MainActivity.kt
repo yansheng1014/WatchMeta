@@ -120,12 +120,16 @@ class MainActivity : ComponentActivity() {
                                 AboutScreen(
                                     onOpenLicense = { navController.navigate("$ROUTE_LEGAL/license") },
                                     onOpenPrivacy = { navController.navigate("$ROUTE_LEGAL/privacy") },
-                                    onOpenDisclaimer = { navController.navigate("$ROUTE_LEGAL/disclaimer") }
+                                    onOpenDisclaimer = { navController.navigate("$ROUTE_LEGAL/disclaimer") },
+                                    onBack = { navController.popBackStack() }
                                 )
                             }
                             composable("$ROUTE_LEGAL/{docType}") { entry ->
                                 val docType = entry.arguments?.getString("docType") ?: "disclaimer"
-                                LegalDocScreen(docType = docType)
+                                LegalDocScreen(
+                                    docType = docType,
+                                    onBack = { navController.popBackStack() }
+                                )
                             }
                         }
                     }

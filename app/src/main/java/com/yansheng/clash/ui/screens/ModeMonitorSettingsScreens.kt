@@ -10,10 +10,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.Rule
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -54,7 +52,12 @@ fun ModeScreen(
 
     ScreenScaffold(
         scrollState = listState,
-        contentPadding = PaddingValues(top = 52.dp, bottom = 84.dp, start = 12.dp, end = 12.dp)
+        contentPadding = PaddingValues(top = 52.dp, bottom = 96.dp, start = 12.dp, end = 12.dp),
+        edgeButton = {
+            EdgeButton(onClick = onOpenRules) {
+                Text("查看规则")
+            }
+        }
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
@@ -105,19 +108,6 @@ fun ModeScreen(
                     transformation = SurfaceTransformation(transformationSpec),
                     label = { Text("全部直连 (Direct)") },
                     secondaryLabel = { Text("不经过代理节点") }
-                )
-            }
-
-            item {
-                FilledTonalButton(
-                    onClick = onOpenRules,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .transformedHeight(this, transformationSpec),
-                    transformation = SurfaceTransformation(transformationSpec),
-                    icon = { Icon(Icons.Rounded.Rule, contentDescription = null) },
-                    label = { Text("查看分流规则") },
-                    secondaryLabel = { Text("当前生效的 Meta 规则表") }
                 )
             }
 
@@ -173,7 +163,12 @@ fun RulesScreen(viewModel: WatchMetaViewModel) {
 
     ScreenScaffold(
         scrollState = listState,
-        contentPadding = PaddingValues(top = 52.dp, bottom = 84.dp, start = 12.dp, end = 12.dp)
+        contentPadding = PaddingValues(top = 52.dp, bottom = 96.dp, start = 12.dp, end = 12.dp),
+        edgeButton = {
+            EdgeButton(onClick = { viewModel.loadRules() }) {
+                Text("刷新规则")
+            }
+        }
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
@@ -341,7 +336,12 @@ fun SettingsScreen(
 
     ScreenScaffold(
         scrollState = listState,
-        contentPadding = PaddingValues(top = 52.dp, bottom = 84.dp, start = 12.dp, end = 12.dp)
+        contentPadding = PaddingValues(top = 52.dp, bottom = 96.dp, start = 12.dp, end = 12.dp),
+        edgeButton = {
+            EdgeButton(onClick = { viewModel.emergencyClearSystemProxy() }) {
+                Text("一键恢复直连")
+            }
+        }
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
@@ -388,19 +388,6 @@ fun SettingsScreen(
                         }
                     }
                 }
-            }
-
-            item {
-                FilledTonalButton(
-                    onClick = { viewModel.emergencyClearSystemProxy() },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .transformedHeight(this, transformationSpec),
-                    transformation = SurfaceTransformation(transformationSpec),
-                    icon = { Icon(Icons.Rounded.CleaningServices, contentDescription = null) },
-                    label = { Text("一键恢复直连") },
-                    secondaryLabel = { Text("重置系统代理为直连状态") }
-                )
             }
 
             item {

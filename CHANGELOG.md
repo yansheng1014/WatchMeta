@@ -2,6 +2,17 @@
 
 All notable changes to **WatchMeta** will be documented in this file.
 
+## [v1.0.13] - 2026-12-19
+### Added
+- **订阅响应头解析**：自动读取 `Content-Disposition`（兼容 RFC 5987 `filename*=UTF-8''` 与常规 `filename`）作为订阅配置名称（未命名时回退 URL 域名），并解析 `subscription-userinfo` 在配置卡片展示已用/总流量及到期日期。
+- **配置重命名与本地文件单条刷新**：配置长按菜单新增「重命名」（Wear `RemoteInput` 输入）；绑定源文件路径的本地 YAML 支持单条「刷新本地文件」；覆盖更新文件时保留原配置名称。
+### Fixed
+- **嵌套策略组测速延迟递归解析**：整组测速时对嵌套子策略组递归解析其 `current` 节点的实测延迟，并对 `DIRECT` / `REJECT` / `REJECT-DROP` / `PASS` 保持未测速状态（不误标超时）；刷新 `/proxies` 时同步回填子组有效延迟。
+### Changed
+- **全应用 Wear OS M3 底部 `EdgeButton` 布局统一 & 去重**：
+  - 「配置与订阅」页保留底部「扫码传配置 / 关闭传配置」，移除列表中重复的「局域网扫码导入」按钮；
+  - 「代理节点」「模式」「规则」「设置」「关于应用」「法律协议」页统一补齐底部标准 `EdgeButton` 与 `96.dp` 底部安全留白，移除列表内重复主操作按钮。
+
 ## [v1.0.12] - 2026-12-12
 ### Fixed
 - **CI 内核版本锁定修复**：为 GitHub Actions 拉取 `MetaCubeX/mihomo` 最新 tag 增加 `GITHUB_TOKEN` 鉴权，并将兜底版本升级至 `v1.19.35`，修复匿名 API 限流导致意外降级到 `v1.19.2`（不支持 `anytls` 协议）的问题。

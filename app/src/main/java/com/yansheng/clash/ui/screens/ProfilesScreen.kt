@@ -17,9 +17,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
@@ -60,6 +60,47 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import com.yansheng.clash.data.ProfileSourceType
 import com.yansheng.clash.data.ProxyProfile
 import com.yansheng.clash.ui.WatchMetaViewModel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private fun formatSubBytes(bytes: Long): String {
+    val gb = 1024.0 * 1024.0 * 1024.0
+    val mb = 1024.0 * 1024.0
+    return when {
+        bytes >= gb -> String.format(Locale.US, "%.1fGB", bytes / gb)
+        bytes >= mb -> String.format(Locale.US, "%.0fMB", bytes / mb)
+        bytes >= 1024L -> String.format(Locale.US, "%.0fKB", bytes / 1024.0)
+        else -> "${bytes}B"
+    }
+}
+
+private fun buildProfileSubtitle(profile: ProxyProfile): String {
+    if (profile.sourceType == ProfileSourceType.SUBSCRIPTION) {
+        val parts = mutableListOf<String>()
+        val used = (profile.uploadBytes ?: 0L) + (profile.downloadBytes ?: 0L)
+        val total = profile.totalBytes
+        when {
+            total != null && total > 0L -> parts.add("${formatSubBytes(used)}/${formatSubBytes(total)}")
+            used > 0L -> parts.add("已用 ${formatSubBytes(used)}")
+        }
+        profile.expireTimestamp?.takeIf { it > 0L }?.let { raw ->
+            val millis = if (raw > 10_000_000_000L) raw else raw * 1000L
+            val dateStr = runCatching {
+                SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(millis))
+            }.getOrNull()
+            if (!dateStr.isNullOrBlank()) parts.add(dateStr)
+        }
+        return if (parts.isNotEmpty()) parts.joinToString(" · ") else "订阅链接 · 长按管理"
+    }
+    return when (profile.sourceType) {
+        ProfileSourceType.LOCAL_FILE -> {
+            if (!profile.sourceFilePath.isNullOrBlank()) "本地文件(可刷新) · 长按" else "YAML 文件 · 长按管理"
+        }
+        ProfileSourceType.BUILTIN -> "配置 · 长按管理"
+        else -> "配置 · 长按管理"
+    }
+}
 
 @Composable
 fun ProfilesScreen(
@@ -76,6 +117,7 @@ fun ProfilesScreen(
 
     var actionProfile by remember { mutableStateOf<ProxyProfile?>(null) }
     var bindUrlTargetId by remember { mutableStateOf<String?>(null) }
+    var renameTargetId by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(Unit) {
         onDispose { viewModel.stopLanImportServer() }
@@ -98,8 +140,20 @@ fun ProfilesScreen(
             if (bindId != null) {
                 viewModel.bindSubscriptionUrl(bindId, input)
             } else {
-                viewModel.importSubscriptionUrl(name = "订阅配置", url = input)
+                viewModel.importSubscriptionUrl(name = "", url = input)
             }
+        }
+    }
+
+    val renameInputLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val input = result.data?.let { RemoteInput.getResultsFromIntent(it) }
+            ?.getCharSequence("profile_name")?.toString().orEmpty()
+        val targetId = renameTargetId
+        renameTargetId = null
+        if (targetId != null && input.isNotBlank()) {
+            viewModel.renameProfile(targetId, input)
         }
     }
 
@@ -209,11 +263,7 @@ fun ProfilesScreen(
             } else {
                 items(profiles, key = { it.id }) { profile ->
                     val isSelected = profile.id == settings.activeProfileId
-                    val sourceLabel = when (profile.sourceType) {
-                        ProfileSourceType.SUBSCRIPTION -> "订阅链接 · 长按管理"
-                        ProfileSourceType.LOCAL_FILE -> "YAML 文件 · 长按管理"
-                        ProfileSourceType.BUILTIN -> "配置 · 长按管理"
-                    }
+                    val sourceLabel = buildProfileSubtitle(profile)
 
                     Card(
                         onClick = { viewModel.selectProfile(profile.id) },
@@ -341,21 +391,6 @@ fun ProfilesScreen(
                     secondaryLabel = { Text("直接粘贴或输入 URL") }
                 )
             }
-
-            if (lanUrl == null) {
-                item {
-                    FilledTonalButton(
-                        onClick = { viewModel.startLanImportServer() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .transformedHeight(this, transformationSpec),
-                        transformation = SurfaceTransformation(transformationSpec),
-                        icon = { Icon(Icons.Rounded.QrCode2, contentDescription = null) },
-                        label = { Text("局域网扫码导入") },
-                        secondaryLabel = { Text("手机传链接或 YAML 文件") }
-                    )
-                }
-            }
         }
     }
 
@@ -387,7 +422,7 @@ fun ProfilesScreen(
             item {
                 FilledTonalButton(
                     onClick = {
-                        viewModel.updateSubscription(target.id)
+                        viewModel.updateProfile(target.id)
                         actionProfile = null
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -396,6 +431,19 @@ fun ProfilesScreen(
                 )
             }
         } else if (target != null) {
+            if (!target.sourceFilePath.isNullOrBlank()) {
+                item {
+                    FilledTonalButton(
+                        onClick = {
+                            viewModel.updateProfile(target.id)
+                            actionProfile = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                        label = { Text("刷新本地文件") }
+                    )
+                }
+            }
             item {
                 FilledTonalButton(
                     onClick = {
@@ -429,6 +477,36 @@ fun ProfilesScreen(
                     modifier = Modifier.fillMaxWidth(),
                     icon = { Icon(Icons.Rounded.Link, contentDescription = null) },
                     label = { Text("绑定订阅链接") }
+                )
+            }
+        }
+        if (target != null) {
+            item {
+                FilledTonalButton(
+                    onClick = {
+                        val id = target.id
+                        val curName = target.name
+                        renameTargetId = id
+                        actionProfile = null
+                        val intent = Intent("android.support.wearable.input.action.REMOTE_INPUT").apply {
+                            putExtra(
+                                "android.support.wearable.input.extra.REMOTE_INPUTS",
+                                arrayOf(
+                                    RemoteInput.Builder("profile_name")
+                                        .setLabel("重命名（当前：$curName）")
+                                        .build()
+                                )
+                            )
+                        }
+                        runCatching { renameInputLauncher.launch(intent) }
+                            .onFailure {
+                                renameTargetId = null
+                                viewModel.startLanImportServer()
+                            }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                    label = { Text("重命名") }
                 )
             }
         }

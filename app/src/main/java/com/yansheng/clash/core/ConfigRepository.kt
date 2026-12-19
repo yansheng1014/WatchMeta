@@ -14,6 +14,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.net.Proxy
+import java.net.URI
+import java.net.URLDecoder
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
@@ -142,6 +144,62 @@ class ConfigRepository(private val context: Context) {
         return true
     }
 
+    fun renameProfile(profileId: String, newName: String): Result<ProxyProfile> = runCatching {
+        val trimmed = newName.trim()
+        require(trimmed.isNotBlank()) { "配置名称不能为空" }
+        val profiles = getProfiles().toMutableList()
+        val idx = profiles.indexOfFirst { it.id == profileId }
+        require(idx >= 0) { "配置不存在" }
+        val updated = profiles[idx].copy(name = trimmed)
+        profiles[idx] = updated
+        saveProfiles(profiles)
+        updated
+    }
+
+    private data class SubscriptionUserInfo(
+        val uploadBytes: Long? = null,
+        val downloadBytes: Long? = null,
+        val totalBytes: Long? = null,
+        val expireTimestamp: Long? = null
+    )
+
+    private fun parseFileNameFromContentDisposition(header: String?): String? {
+        if (header.isNullOrBlank()) return null
+        val extMatch = Regex("""filename\*\s*=\s*(?:[^']*'[^']*')?([^;\r\n]+)""", RegexOption.IGNORE_CASE)
+            .find(header)
+        val raw = if (extMatch != null) {
+            extMatch.groupValues[1].trim().trim('"', '\'')
+        } else {
+            val stdMatch = Regex("""filename\s*=\s*"([^"]+)"|filename\s*=\s*([^;\r\n]+)""", RegexOption.IGNORE_CASE)
+                .find(header) ?: return null
+            (stdMatch.groupValues[1].ifBlank { stdMatch.groupValues[2] }).trim().trim('"', '\'')
+        }
+        if (raw.isBlank()) return null
+        val decoded = runCatching {
+            URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8")
+        }.getOrDefault(raw)
+        val cleaned = decoded
+            .replace(Regex("""\.(yaml|yml|txt)$""", RegexOption.IGNORE_CASE), "")
+            .trim()
+        return cleaned.takeIf { it.isNotBlank() }
+    }
+
+    private fun parseSubscriptionUserInfo(header: String?): SubscriptionUserInfo {
+        if (header.isNullOrBlank()) return SubscriptionUserInfo()
+        fun extract(key: String): Long? {
+            return Regex("""\b$key\s*=\s*(\d+)""", RegexOption.IGNORE_CASE)
+                .find(header)
+                ?.groupValues?.getOrNull(1)
+                ?.toLongOrNull()
+        }
+        return SubscriptionUserInfo(
+            uploadBytes = extract("upload"),
+            downloadBytes = extract("download"),
+            totalBytes = extract("total"),
+            expireTimestamp = extract("expire")?.takeIf { it > 0L }
+        )
+    }
+
     suspend fun importFromSubscriptionUrl(
         name: String,
         url: String,
@@ -163,6 +221,8 @@ class ConfigRepository(private val context: Context) {
             val attempts = if (proxyRunning) listOf(true, false) else listOf(false)
 
             var bodyText = ""
+            var contentDisposition: String? = null
+            var subUserInfoHeader: String? = null
             var lastError: Throwable? = null
             for (useProxy in attempts) {
                 val res = runCatching {
@@ -170,11 +230,18 @@ class ConfigRepository(private val context: Context) {
                         if (!resp.isSuccessful) {
                             throw IllegalStateException("订阅拉取失败: HTTP ${resp.code}")
                         }
-                        resp.body?.string().orEmpty()
+                        Triple(
+                            resp.body?.string().orEmpty(),
+                            resp.header("Content-Disposition"),
+                            resp.header("subscription-userinfo")
+                        )
                     }
                 }
-                if (res.isSuccess && res.getOrDefault("").isNotBlank()) {
-                    bodyText = res.getOrThrow().removePrefix("\uFEFF")
+                if (res.isSuccess && res.getOrThrow().first.isNotBlank()) {
+                    val (body, cd, ui) = res.getOrThrow()
+                    bodyText = body.removePrefix("\uFEFF")
+                    contentDisposition = cd
+                    subUserInfoHeader = ui
                     lastError = null
                     break
                 } else {
@@ -185,21 +252,44 @@ class ConfigRepository(private val context: Context) {
 
             validateLooksLikeClashYaml(bodyText)
 
+            val old = existingId?.let { eid -> getProfiles().firstOrNull { it.id == eid } }
             val id = existingId ?: ("sub_" + UUID.randomUUID().toString().take(8))
             val fileName = "$id.yaml"
             File(profilesDir, fileName).writeText(bodyText, Charsets.UTF_8)
 
-            val finalName = name.trim().ifBlank { "订阅 ${id.takeLast(4)}" }
+            val trimmedName = name.trim()
+            val isPlaceholder = trimmedName.isBlank() || trimmedName == "订阅配置"
+            val headerName = parseFileNameFromContentDisposition(contentDisposition)
+            val hostFallback = runCatching { URI(trimmedUrl).host }.getOrNull()
+                ?.removePrefix("www.")
+                ?.takeIf { it.isNotBlank() }
+            val finalName = when {
+                existingId != null && trimmedName.isNotBlank() -> trimmedName
+                !isPlaceholder -> trimmedName
+                !headerName.isNullOrBlank() -> headerName
+                !hostFallback.isNullOrBlank() -> hostFallback
+                else -> "订阅 ${id.takeLast(4)}"
+            }
+
+            val userInfo = parseSubscriptionUserInfo(subUserInfoHeader)
+            val keepOldInfo = old != null && old.subscriptionUrl == trimmedUrl
             val profile = ProxyProfile(
                 id = id,
                 name = finalName,
                 sourceType = ProfileSourceType.SUBSCRIPTION,
                 subscriptionUrl = trimmedUrl,
+                sourceFilePath = old?.sourceFilePath,
                 fileName = fileName,
-                updatedAt = System.currentTimeMillis()
+                updatedAt = System.currentTimeMillis(),
+                uploadBytes = userInfo.uploadBytes ?: if (keepOldInfo) old?.uploadBytes else null,
+                downloadBytes = userInfo.downloadBytes ?: if (keepOldInfo) old?.downloadBytes else null,
+                totalBytes = userInfo.totalBytes ?: if (keepOldInfo) old?.totalBytes else null,
+                expireTimestamp = userInfo.expireTimestamp ?: if (keepOldInfo) old?.expireTimestamp else null
             )
             upsertProfile(profile)
-            setActiveProfile(profile.id)
+            if (existingId == null) {
+                setActiveProfile(profile.id)
+            }
             profile
         }
     }
@@ -266,10 +356,16 @@ class ConfigRepository(private val context: Context) {
                     subscriptionUrl = old?.subscriptionUrl,
                     sourceFilePath = sourceFilePath ?: old?.sourceFilePath,
                     fileName = fileName,
-                    updatedAt = System.currentTimeMillis()
+                    updatedAt = System.currentTimeMillis(),
+                    uploadBytes = old?.uploadBytes,
+                    downloadBytes = old?.downloadBytes,
+                    totalBytes = old?.totalBytes,
+                    expireTimestamp = old?.expireTimestamp
                 )
                 upsertProfile(profile)
-                setActiveProfile(profile.id)
+                if (existingId == null) {
+                    setActiveProfile(profile.id)
+                }
                 profile
             }
         }
