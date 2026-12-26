@@ -56,9 +56,20 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
     val selectedGroupName: StateFlow<String> = _selectedGroupName.asStateFlow()
 
     private var importServer: ConfigImportServer? = null
+    private var cachedApiClient: MihomoApiClient? = null
+    private var cachedApiKey: Pair<Int, String>? = null
+    private var delayTestJob: kotlinx.coroutines.Job? = null
 
     private fun apiClient(): MihomoApiClient {
-        return MihomoApiClient(_settings.value.controllerPort, configRepo.getControllerSecret())
+        val port = _settings.value.controllerPort
+        val secret = configRepo.getControllerSecret()
+        val key = port to secret
+        val existing = cachedApiClient
+        if (existing != null && cachedApiKey == key) return existing
+        return MihomoApiClient(port, secret).also {
+            cachedApiClient = it
+            cachedApiKey = key
+        }
     }
 
     fun setProxyTwoColumn(twoColumn: Boolean) {
@@ -119,14 +130,22 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
     fun toggleProxy() {
         val cur = runtime.value.state
         if (cur == ProxyState.RUNNING || cur == ProxyState.STARTING) {
+            cancelInFlightDelayTest()
             ProxyForegroundService.stopProxy(app)
         } else {
             ProxyForegroundService.startProxy(app)
         }
     }
 
-    fun reloadProxy() {
-        ProxyForegroundService.reloadProxy(app)
+    fun reloadProxy(forceRestart: Boolean = false) {
+        cancelInFlightDelayTest()
+        ProxyForegroundService.reloadProxy(app, forceRestart = forceRestart)
+    }
+
+    private fun cancelInFlightDelayTest() {
+        delayTestJob?.cancel()
+        delayTestJob = null
+        _isTestingDelay.value = false
     }
 
     fun emergencyClearSystemProxy() {
@@ -136,12 +155,14 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectProxyNode(groupName: String, nodeName: String) {
         selectGroup(groupName)
+        val profileId = _settings.value.activeProfileId
         viewModelScope.launch {
             val api = apiClient()
-            val profileId = _settings.value.activeProfileId
             api.selectProxy(groupName, nodeName).onSuccess {
+                if (_settings.value.activeProfileId != profileId) return@onSuccess
                 val cachedDelays = configRepo.getCachedDelays(profileId)
                 api.getProxies().onSuccess { (groups, nodes) ->
+                    if (_settings.value.activeProfileId != profileId) return@onSuccess
                     WatchMetaStateHolder.updateProxies(
                         groups = groups,
                         nodes = nodes,
@@ -158,14 +179,15 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshProxiesFromCore() {
         if (runtime.value.state != ProxyState.RUNNING) return
+        val profileId = _settings.value.activeProfileId
         viewModelScope.launch {
             val api = apiClient()
-            val profileId = _settings.value.activeProfileId
             val preferredGroup = _selectedGroupName.value.ifBlank {
                 configRepo.getLastSelectedGroup(profileId)
             }
             val cachedDelays = configRepo.getCachedDelays(profileId)
             api.getProxies().onSuccess { (groups, nodes) ->
+                if (_settings.value.activeProfileId != profileId) return@onSuccess
                 WatchMetaStateHolder.updateProxies(
                     groups = groups,
                     nodes = nodes,
@@ -203,18 +225,20 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
     fun testGroupDelays(groupName: String) {
         if (_isTestingDelay.value) return
         val group = runtime.value.groups.firstOrNull { it.name == groupName } ?: return
-        viewModelScope.launch {
+        val profileId = _settings.value.activeProfileId
+        delayTestJob = viewModelScope.launch {
             _isTestingDelay.value = true
             try {
                 val api = apiClient()
-                val profileId = _settings.value.activeProfileId
                 // 对齐 Clash Meta 标准：使用 Cloudflare 全球 Anycast 204 + 5000ms 超时，降低冷握手误超时
                 val url = "http://cp.cloudflare.com/generate_204"
                 val groupResult = api.testGroupDelay(groupName, url, timeoutMs = 5000)
+                if (_settings.value.activeProfileId != profileId) return@launch
                 if (groupResult.isSuccess) {
                     val delays = groupResult.getOrThrow()
                     // 先拉取最新 /proxies 以获取自动选择/故障转移子策略组最新的 current 指针
                     val latestPair = api.getProxies().getOrNull()
+                    if (_settings.value.activeProfileId != profileId) return@launch
                     val latestGroups = latestPair?.first ?: runtime.value.groups
                     val latestNodes = latestPair?.second ?: runtime.value.nodes
                     val groupMap = latestGroups.associateBy { it.name }
@@ -246,14 +270,18 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
                     val collected = java.util.concurrent.ConcurrentHashMap<String, Int>()
                     val testableNodes = group.all.filter { it.uppercase() !in builtinPolicies }
                     testableNodes.chunked(8).forEach { batch ->
+                        if (_settings.value.activeProfileId != profileId) return@launch
                         batch.map { nodeName ->
                             async {
                                 val delay = api.testDelay(nodeName, url, timeoutMs = 5000)
-                                collected[nodeName] = delay
-                                WatchMetaStateHolder.updateNodeDelay(nodeName, delay)
+                                if (_settings.value.activeProfileId == profileId) {
+                                    collected[nodeName] = delay
+                                    WatchMetaStateHolder.updateNodeDelay(nodeName, delay)
+                                }
                             }
                         }.awaitAll()
                     }
+                    if (_settings.value.activeProfileId != profileId) return@launch
                     configRepo.mergeAndSaveCachedDelays(profileId, collected)
                     val okCount = collected.values.count { it > 0 }
                     _toastMessage.value = "测速完成 ($okCount/${testableNodes.size} 可用)"
@@ -322,12 +350,18 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun selectProfile(profileId: String) {
+        if (_settings.value.activeProfileId == profileId) return
+        cancelInFlightDelayTest()
         configRepo.setActiveProfile(profileId)
         refreshLocalState()
-        if (runtime.value.state == ProxyState.RUNNING) {
-            ProxyForegroundService.reloadProxy(app)
+        val curState = runtime.value.state
+        if (curState == ProxyState.RUNNING || curState == ProxyState.STARTING) {
+            // 优先走 mihomo 原生热重载，毫秒级完成订阅切换
+            ProxyForegroundService.reloadProxy(app, forceRestart = false)
+            _toastMessage.value = "正在极速切换配置..."
+        } else {
+            _toastMessage.value = "已切换配置"
         }
-        _toastMessage.value = "已切换配置"
     }
 
     fun renameProfile(profileId: String, newName: String) {
@@ -342,9 +376,21 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun deleteProfile(profileId: String) {
+        val wasActive = _settings.value.activeProfileId == profileId
         if (configRepo.deleteProfile(profileId)) {
             refreshLocalState()
-            _toastMessage.value = "配置已删除"
+            if (wasActive && (runtime.value.state == ProxyState.RUNNING || runtime.value.state == ProxyState.STARTING)) {
+                cancelInFlightDelayTest()
+                if (_profiles.value.isNotEmpty()) {
+                    ProxyForegroundService.reloadProxy(app, forceRestart = false)
+                    _toastMessage.value = "已删除并自动切换至下一个配置"
+                } else {
+                    ProxyForegroundService.stopProxy(app)
+                    _toastMessage.value = "已删除全部配置并断开代理"
+                }
+            } else {
+                _toastMessage.value = "配置已删除"
+            }
         }
     }
 

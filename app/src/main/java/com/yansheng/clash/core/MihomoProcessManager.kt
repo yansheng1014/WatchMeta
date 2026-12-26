@@ -18,7 +18,8 @@ class MihomoProcessManager(private val context: Context) {
 
     @Volatile
     private var process: Process? = null
-    private val intentionalStop = AtomicBoolean(false)
+    @Volatile
+    private var currentStopFlag: AtomicBoolean? = null
 
     fun getCoreBinary(): File {
         return File(context.applicationInfo.nativeLibraryDir, CORE_LIB_NAME)
@@ -26,6 +27,24 @@ class MihomoProcessManager(private val context: Context) {
 
     fun isRunning(): Boolean {
         return process?.isAlive == true
+    }
+
+    /**
+     * 从 mihomo 输出日志中精准提取真实报错原因（过滤无关启动信息）。
+     */
+    fun extractErrorMessage(lines: List<String>, fallback: String = "配置校验未通过"): String {
+        val cleaned = lines.map { it.trim() }.filter { it.isNotEmpty() }
+        val detailLine = cleaned.lastOrNull {
+            it.contains("level=fatal", ignoreCase = true) ||
+                it.contains("level=error", ignoreCase = true) ||
+                it.contains("error:", ignoreCase = true)
+        } ?: cleaned.lastOrNull {
+            !it.endsWith("test failed") && !it.contains("Start initial configuration")
+        } ?: cleaned.lastOrNull()
+            ?: return fallback
+
+        return Regex("""msg="([^"]+)"""").find(detailLine)?.groupValues?.getOrNull(1)
+            ?: detailLine
     }
 
     /**
@@ -56,17 +75,7 @@ class MihomoProcessManager(private val context: Context) {
             }
 
             if (p.exitValue() != 0) {
-                val detailLine = lines.lastOrNull {
-                    it.contains("level=fatal", ignoreCase = true) ||
-                        it.contains("level=error", ignoreCase = true) ||
-                        it.contains("error:", ignoreCase = true)
-                } ?: lines.lastOrNull {
-                    !it.endsWith("test failed") && !it.contains("Start initial configuration")
-                } ?: lines.lastOrNull()
-                ?: "配置校验未通过"
-
-                val extracted = Regex("""msg="([^"]+)"""").find(detailLine)?.groupValues?.getOrNull(1)
-                    ?: detailLine
+                val extracted = extractErrorMessage(lines)
                 Log.e(TAG, "Config test failed: $extracted")
                 throw IllegalStateException(extracted)
             }
@@ -89,7 +98,10 @@ class MihomoProcessManager(private val context: Context) {
         }
 
         return runCatching {
-            intentionalStop.set(false)
+            // 每个进程绑定独立的 stopFlag，彻底消除旧进程 watchdog 延迟退出误杀新进程的竞态 Bug
+            val stopFlag = AtomicBoolean(false)
+            currentStopFlag = stopFlag
+
             val pb = ProcessBuilder(bin.absolutePath, "-d", homeDir.absolutePath, "-f", configFile.absolutePath)
             pb.redirectErrorStream(true)
             val env = pb.environment()
@@ -115,12 +127,12 @@ class MihomoProcessManager(private val context: Context) {
                         }
                     }
                 } catch (e: Exception) {
-                    if (!intentionalStop.get()) {
+                    if (!stopFlag.get()) {
                         Log.w(TAG, "Log reader interrupted", e)
                     }
                 } finally {
                     val exitCode = runCatching { proc.waitFor() }.getOrDefault(-1)
-                    if (!intentionalStop.get()) {
+                    if (!stopFlag.get() && process === proc) {
                         Log.e(TAG, "mihomo exited unexpectedly with code=$exitCode")
                         onUnexpectedExit(exitCode)
                     }
@@ -131,14 +143,15 @@ class MihomoProcessManager(private val context: Context) {
 
     @Synchronized
     fun stop() {
-        intentionalStop.set(true)
+        currentStopFlag?.set(true)
+        currentStopFlag = null
         val p = process ?: return
         process = null
         try {
             p.destroy()
-            if (!p.waitFor(1500, TimeUnit.MILLISECONDS)) {
+            if (!p.waitFor(800, TimeUnit.MILLISECONDS)) {
                 p.destroyForcibly()
-                p.waitFor(1000, TimeUnit.MILLISECONDS)
+                p.waitFor(500, TimeUnit.MILLISECONDS)
             }
         } catch (e: Exception) {
             Log.w(TAG, "Error stopping mihomo", e)

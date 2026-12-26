@@ -37,6 +37,15 @@ class MihomoApiClient(
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
+    companion object {
+        // 共享底层 Dispatcher 与 ConnectionPool，避免频繁构建 OkHttpClient 造成手表线程池/连接泄漏
+        private val sharedBaseClient: OkHttpClient = OkHttpClient.Builder()
+            .proxy(Proxy.NO_PROXY)
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .build()
+    }
+
     private fun OkHttpClient.Builder.withAuth(): OkHttpClient.Builder = apply {
         if (secret.isNotBlank()) {
             addInterceptor { chain ->
@@ -48,34 +57,65 @@ class MihomoApiClient(
         }
     }
 
-    private val client = OkHttpClient.Builder()
-        .proxy(Proxy.NO_PROXY)
+    private val client = sharedBaseClient.newBuilder()
         .withAuth()
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
 
     // 整组并发测速专用客户端：允许更长读取超时，避免大节点组被提前掐断
-    private val delayClient = OkHttpClient.Builder()
-        .proxy(Proxy.NO_PROXY)
+    private val delayClient = sharedBaseClient.newBuilder()
         .withAuth()
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
-    private val wsClient = OkHttpClient.Builder()
-        .proxy(Proxy.NO_PROXY)
+    private val wsClient = sharedBaseClient.newBuilder()
         .withAuth()
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 
-    suspend fun waitUntilReady(timeoutMs: Long = 8000L): String? = withContext(Dispatchers.IO) {
+    /**
+     * Mihomo 原生热重载接口：PUT /configs?force=true
+     * 无需杀进程/重新冷启 Go 运行时与 GeoDB，毫秒级完成订阅切换且不断开系统代理。
+     */
+    suspend fun reloadConfig(configPath: String, force: Boolean = true): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val payload = """{"path":${json.encodeToString(kotlinx.serialization.serializer(), configPath)}}"""
+                val req = Request.Builder()
+                    .url("$baseUrl/configs?force=$force")
+                    .put(payload.toRequestBody(jsonMedia))
+                    .build()
+                delayClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        val body = resp.body?.string().orEmpty()
+                        val msg = runCatching {
+                            json.parseToJsonElement(body).jsonObject["message"]?.jsonPrimitive?.content
+                        }.getOrNull()?.takeIf { it.isNotBlank() }
+                        throw HotReloadHttpException(
+                            code = resp.code,
+                            message = msg ?: "热重载失败 HTTP ${resp.code}"
+                        )
+                    }
+                }
+            }
+        }
+
+    class HotReloadHttpException(val code: Int, message: String) : IllegalStateException(message)
+
+    suspend fun waitUntilReady(
+        timeoutMs: Long = 8000L,
+        pollIntervalMs: Long = 80L,
+        isProcessAlive: () -> Boolean = { true }
+    ): String? = withContext(Dispatchers.IO) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
+            if (!isProcessAlive()) return@withContext null
             val ver = getVersion()
             if (ver != null) return@withContext ver
-            delay(250)
+            delay(pollIntervalMs)
         }
         null
     }

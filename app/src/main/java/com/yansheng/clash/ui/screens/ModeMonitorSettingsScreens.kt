@@ -237,8 +237,8 @@ fun MonitorScreen(viewModel: WatchMetaViewModel) {
         scrollState = listState,
         contentPadding = PaddingValues(top = 52.dp, bottom = 96.dp, start = 12.dp, end = 12.dp),
         edgeButton = {
-            EdgeButton(onClick = { viewModel.reloadProxy() }) {
-                Text("重载内核")
+            EdgeButton(onClick = { viewModel.reloadProxy(forceRestart = true) }) {
+                Text("重启内核")
             }
         }
     ) { contentPadding ->
@@ -248,7 +248,7 @@ fun MonitorScreen(viewModel: WatchMetaViewModel) {
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            item {
+            item(key = "monitor_header") {
                 ListHeader(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -257,7 +257,7 @@ fun MonitorScreen(viewModel: WatchMetaViewModel) {
                 ) { Text("运行状态与日志") }
             }
 
-            item {
+            item(key = "monitor_card") {
                 Card(
                     onClick = {},
                     modifier = Modifier
@@ -265,8 +265,9 @@ fun MonitorScreen(viewModel: WatchMetaViewModel) {
                         .transformedHeight(this, transformationSpec),
                     transformation = SurfaceTransformation(transformationSpec)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         val memMb = snap.traffic.memoryBytes / (1024 * 1024)
+                        val memRatio = (memMb.toFloat() / settings.memLimitMb.coerceAtLeast(1)).coerceIn(0f, 1f)
                         Text(
                             text = "内核: ${snap.coreVersion.ifBlank { "mihomo (未启动)" }}",
                             style = MaterialTheme.typography.labelMedium,
@@ -277,6 +278,10 @@ fun MonitorScreen(viewModel: WatchMetaViewModel) {
                         Text(
                             text = "内存: ${memMb}MB / 上限 ${settings.memLimitMb}MB",
                             style = MaterialTheme.typography.bodySmall
+                        )
+                        androidx.wear.compose.material3.LinearProgressIndicator(
+                            progress = { memRatio },
+                            modifier = Modifier.fillMaxWidth()
                         )
                         Text(
                             text = "活跃连接: ${snap.traffic.activeConnections} · 端口 :${settings.mixedPort}",
