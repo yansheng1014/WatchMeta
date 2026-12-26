@@ -28,16 +28,17 @@
 
 ### 1. 完整 Clash Meta (`mihomo`) 内核能力
 - **全协议无裁剪**：内置上游原版 `mihomo` 内核，完整支持 **VLESS（Reality / Vision / gRPC / WS / XHTTP）、VMess、Trojan、Shadowsocks / SS-2022、Hysteria / Hysteria2、TUIC v4/v5、WireGuard、AnyTLS、Snell、Mieru、SSH、HTTP/SOCKS5** 等全部协议。
-- **离线规则库内置**：APK 内置高压缩 `geoip.metadb`、`Country.mmdb`、`geosite.dat`，首次冷启动自动解压释放，国内直连环境 100% 离线通过校验。
+- **离线规则库内置**：APK 内置完整 `geoip.metadb` 与 `geosite.dat`（移除冗余 `Country.mmdb`），首次冷启动自动释放，国内直连环境 100% 离线兼容 `gfw` 等完整规则集。
 - **标准操作对齐**：
   - 采用 Clash Meta 标准 `http://cp.cloudflare.com/generate_204` + `5000ms` 整组并发测速（`GET /group/{group}/delay`）。
   - 订阅拉取采用标准 `User-Agent: clash.meta/1.19.35`，代理运行中优先走本地代理通道并支持直连回退。
   - 原生开启 `profile: { store-selected: true, store-fake-ip: true }`，跨重启持久记住所有策略组的选中节点。
+  - 切换订阅优先走 `PUT /configs?force=true` 原子热重载（`config.staging.yaml`），毫秒级切换不断网；全局/规则/直连切换自动同步 `GLOBAL` 指针并清理存量连接。
 
 ### 2. 免 VPN 架构与防假断网守护
 - **一次授权，永久免电脑**：通过一次 `WRITE_SECURE_SETTINGS` 授权即可自动管理全局系统 HTTP 代理（重启手表不失效）；同时支持无授权纯本地 Mixed 端口（`127.0.0.1:7890`）。
 - **四重防假断网保障**：
-  1. 启动前执行 `mihomo -t` 严格校验配置，确认端口就绪后才接管系统代理；
+  1. 冷启动单进程直拉内核并实时捕获启动日志，确认端口就绪后才接管系统代理；异常退出瞬间中止并精准提取报错；
   2. 手动停止、异常退出、服务销毁时立即写回 `http_proxy = :0` 恢复直连；
   3. 监听系统 `BOOT_COMPLETED` / `LOCKED_BOOT_COMPLETED` / `ACTION_SHUTDOWN` 广播自动清理残留代理；
   4. 内置局域网与回环地址排除列表，并在设置页提供「一键恢复直连」紧急按钮。
@@ -122,8 +123,8 @@ WatchMeta/
 
 本仓库通过 [.github/workflows/build.yml](.github/workflows/build.yml) 实现全自动构建：
 1. 自动拉取 `MetaCubeX/mihomo` 最新稳定版源码并静态交叉编译 `arm64-v8a` 与 `armeabi-v7a` 的 `libmihomo.so`；
-2. 自动下载最新 `MetaCubeX/meta-rules-dat` 规则库并 `gzip -9` 压缩打包进 APK；
-3. 使用仓库 Secrets 中的固定签名证书编译 R8 瘦身 Release APK、执行 `apksigner` 验签并自动发布 GitHub Release。
+2. 自动下载最新 `MetaCubeX/meta-rules-dat` 完整 `geoip.metadb` 与 `geosite.dat`（移除冗余 `Country.mmdb`）并打包进 APK；
+3. 使用仓库 Secrets 中的固定签名证书编译 R8 瘦身 + DEX 压缩 Release APK、执行 `apksigner` 验签并自动发布 GitHub Release。
 
 如需 Fork 后自建，请在仓库 `Settings → Secrets and variables → Actions` 配置以下 4 个 Secret：
 - `SIGNING_KEYSTORE_BASE64`：Base64 编码的 `.p12` / `.jks` 签名证书
