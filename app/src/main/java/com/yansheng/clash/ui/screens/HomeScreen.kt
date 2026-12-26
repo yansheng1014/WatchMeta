@@ -55,6 +55,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit
 ) {
     val snap by viewModel.runtime.collectAsState()
+    val settings by viewModel.settings.collectAsState()
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
     val haptic = LocalHapticFeedback.current
@@ -74,6 +75,7 @@ fun HomeScreen(
         contentPadding = PaddingValues(top = 52.dp, bottom = 96.dp, start = 12.dp, end = 12.dp),
         edgeButton = {
             EdgeButton(
+                enabled = !isBusy,
                 onClick = {
                     if (!isBusy) {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -119,7 +121,7 @@ fun HomeScreen(
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            item {
+            item(key = "status_card") {
                 Card(
                     onClick = onOpenMonitor,
                     modifier = Modifier
@@ -156,7 +158,11 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.labelMedium
                             )
                             Text(
-                                text = if (snap.systemProxyActive) "系统全局代理已接管" else "本地混合端口 :7890",
+                                text = if (snap.systemProxyActive) {
+                                    "系统全局代理已接管"
+                                } else {
+                                    "本地混合端口 :${settings.mixedPort}"
+                                },
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodyExtraSmall,
                                 maxLines = 1

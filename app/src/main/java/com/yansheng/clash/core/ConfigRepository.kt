@@ -35,9 +35,10 @@ class ConfigRepository(private val context: Context) {
     val mihomoHomeDir: File = File(context.filesDir, "mihomo").apply { mkdirs() }
     val profilesDir: File = File(context.filesDir, "profiles").apply { mkdirs() }
     val runtimeConfigFile: File = File(mihomoHomeDir, "config.yaml")
+    val stagingConfigFile: File = File(mihomoHomeDir, "config.staging.yaml")
 
     private fun buildSubClient(useLocalProxy: Boolean, mixedPort: Int): OkHttpClient {
-        val builder = OkHttpClient.Builder()
+        val builder = sharedSubBaseClient.newBuilder()
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .followRedirects(true)
@@ -138,6 +139,10 @@ class ConfigRepository(private val context: Context) {
         File(profilesDir, target.fileName).delete()
         profiles.removeAll { it.id == profileId }
         saveProfiles(profiles)
+        prefs.edit()
+            .remove("${KEY_LAST_GROUP_PREFIX}$profileId")
+            .remove("${KEY_DELAY_CACHE_PREFIX}$profileId")
+            .apply()
         if (getSettings().activeProfileId == profileId) {
             setActiveProfile(profiles.firstOrNull()?.id.orEmpty())
         }
@@ -230,8 +235,24 @@ class ConfigRepository(private val context: Context) {
                         if (!resp.isSuccessful) {
                             throw IllegalStateException("订阅拉取失败: HTTP ${resp.code}")
                         }
+                        val contentLength = resp.body?.contentLength() ?: -1L
+                        if (contentLength > MAX_SUB_BYTES) {
+                            throw IllegalStateException("订阅文件过大（上限 10MB）")
+                        }
+                        val source = resp.body?.source()
+                            ?: throw IllegalStateException("订阅响应为空")
+                        val buf = okio.Buffer()
+                        var totalRead = 0L
+                        while (true) {
+                            val read = source.read(buf, 8192L)
+                            if (read == -1L) break
+                            totalRead += read
+                            if (totalRead > MAX_SUB_BYTES) {
+                                throw IllegalStateException("订阅文件过大（上限 10MB）")
+                            }
+                        }
                         Triple(
-                            resp.body?.string().orEmpty(),
+                            buf.readString(Charsets.UTF_8),
                             resp.header("Content-Disposition"),
                             resp.header("subscription-userinfo")
                         )
@@ -409,6 +430,30 @@ class ConfigRepository(private val context: Context) {
         return runtimeConfigFile
     }
 
+    /**
+     * 为热重载生成独立暂存配置文件，避免新订阅语法异常时污染正在运行的 config.yaml。
+     */
+    fun prepareStagingRuntimeConfig(profile: ProxyProfile, settings: AppSettings = getSettings()): File {
+        ensureBundledGeoAssets()
+        val rawFile = File(profilesDir, profile.fileName)
+        require(rawFile.exists()) { "配置文件不存在，请重新导入" }
+        val rawYaml = rawFile.readText(Charsets.UTF_8).removePrefix("\uFEFF")
+        val patched = patchYamlForWatch(rawYaml, settings)
+        stagingConfigFile.writeText(patched, Charsets.UTF_8)
+        return stagingConfigFile
+    }
+
+    fun commitStagingRuntimeConfig() {
+        runCatching {
+            if (stagingConfigFile.exists()) {
+                if (!stagingConfigFile.renameTo(runtimeConfigFile)) {
+                    stagingConfigFile.copyTo(runtimeConfigFile, overwrite = true)
+                    stagingConfigFile.delete()
+                }
+            }
+        }
+    }
+
     private fun patchYamlForWatch(rawYaml: String, settings: AppSettings): String {
         val managedTopKeys = setOf(
             "port", "socks-port", "redir-port", "tproxy-port", "mixed-port",
@@ -496,6 +541,7 @@ class ConfigRepository(private val context: Context) {
 
     companion object {
         private const val TAG = "ConfigRepository"
+        private const val MAX_SUB_BYTES = 10L * 1024L * 1024L
         private const val KEY_SETTINGS = "app_settings_json"
         private const val KEY_PROFILES = "proxy_profiles_json"
         private const val KEY_GEO_ASSETS_VER = "geo_assets_version_code"
@@ -503,5 +549,11 @@ class ConfigRepository(private val context: Context) {
         private const val KEY_LAST_GROUP_PREFIX = "last_selected_group_"
         private const val KEY_DELAY_CACHE_PREFIX = "cached_delays_"
         private const val LEGACY_BUILTIN_ID = "builtin_default"
+
+        private val sharedSubBaseClient: OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
     }
 }

@@ -17,6 +17,7 @@ android {
         targetSdk = 34
         versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
         versionName = (project.findProperty("versionName") as String?) ?: "1.0.0"
+        resourceConfigurations += listOf("zh", "en")
     }
 
     splits {
@@ -73,6 +74,10 @@ android {
     }
 
     packaging {
+        dex {
+            // 压缩 APK 内 classes.dex（从 ~3MB 降至 ~1.1MB），显著缩减安装包体积
+            useLegacyPackaging = true
+        }
         jniLibs {
             // 必须开启：确保 libmihomo.so 被解压到 nativeLibraryDir 并具备可执行权限
             useLegacyPackaging = true
@@ -80,7 +85,13 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "/META-INF/DEPENDENCIES"
+            excludes += "/META-INF/LICENSE*"
+            excludes += "/META-INF/NOTICE*"
+            excludes += "/META-INF/*.version"
+            excludes += "/META-INF/androidx/**"
             excludes += "DebugProbesKt.bin"
+            excludes += "kotlin/**/*.kotlin_builtins"
+            excludes += "kotlin-tooling-metadata.json"
         }
     }
 }
