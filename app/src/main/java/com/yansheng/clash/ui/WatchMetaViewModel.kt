@@ -156,10 +156,15 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
     fun selectProxyNode(groupName: String, nodeName: String) {
         selectGroup(groupName)
         val profileId = _settings.value.activeProfileId
+        val isGlobalMode = _settings.value.mode.equals("global", ignoreCase = true)
         viewModelScope.launch {
             val api = apiClient()
             api.selectProxy(groupName, nodeName).onSuccess {
                 if (_settings.value.activeProfileId != profileId) return@onSuccess
+                if (isGlobalMode && !groupName.equals("GLOBAL", ignoreCase = true)) {
+                    api.syncGlobalGroup(listOf(nodeName, groupName))
+                    api.closeAllConnections()
+                }
                 val cachedDelays = configRepo.getCachedDelays(profileId)
                 api.getProxies().onSuccess { (groups, nodes) ->
                     if (_settings.value.activeProfileId != profileId) return@onSuccess
@@ -293,17 +298,42 @@ class WatchMetaViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setProxyMode(mode: String) {
-        val updated = _settings.value.copy(mode = mode)
+        val normalized = mode.lowercase()
+        val updated = _settings.value.copy(mode = normalized)
         configRepo.saveSettings(updated)
         _settings.value = updated
         if (runtime.value.state == ProxyState.RUNNING) {
             viewModelScope.launch {
-                apiClient().patchMode(mode)
-                WatchMetaStateHolder.updateMetadata(
-                    runtime.value.coreVersion,
-                    runtime.value.activeProfileName,
-                    mode
-                )
+                val api = apiClient()
+                api.patchMode(normalized).onSuccess {
+                    var globalTarget: String? = null
+                    if (normalized == "global") {
+                        val snap = runtime.value
+                        val candidates = buildList {
+                            if (snap.currentNode.isNotBlank()) add(snap.currentNode)
+                            if (snap.currentGroup.isNotBlank()) add(snap.currentGroup)
+                            snap.groups.forEach { g ->
+                                if (g.current.isNotBlank()) add(g.current)
+                                add(g.name)
+                            }
+                        }
+                        globalTarget = api.syncGlobalGroup(candidates).getOrNull()
+                    }
+                    // 立即关闭存量连接，让新分流模式（规则/全局/直连）瞬间生效
+                    api.closeAllConnections()
+                    WatchMetaStateHolder.updateMetadata(
+                        runtime.value.coreVersion,
+                        runtime.value.activeProfileName,
+                        normalized
+                    )
+                    _toastMessage.value = when (normalized) {
+                        "global" -> if (!globalTarget.isNullOrBlank()) "全局模式 · $globalTarget" else "已切换全局模式"
+                        "direct" -> "已切换全部直连"
+                        else -> "已切换规则分流"
+                    }
+                }.onFailure {
+                    _toastMessage.value = it.message ?: "切换模式失败"
+                }
             }
         }
     }

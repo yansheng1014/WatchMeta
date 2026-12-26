@@ -56,7 +56,7 @@ jobs:
           mkdir -p ../jniLibs/arm64-v8a ../jniLibs/armeabi-v7a
 
           BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          LDFLAGS="-s -w -X github.com/metacubex/mihomo/constant.Version=${TAG} -X github.com/metacubex/mihomo/constant.BuildTime=${BUILD_TIME}"
+          LDFLAGS="-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=${TAG} -X github.com/metacubex/mihomo/constant.BuildTime=${BUILD_TIME}"
 
           # 静态编译纯净内核（适配 Galaxy Watch 7 Exynos W1000 arm64-v8a，剔除无用 TUN 依赖）
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
@@ -90,18 +90,13 @@ jobs:
           name: mihomo-jnilibs
           path: app/src/main/jniLibs
 
-      - name: Bundle full offline GeoIP/GeoSite databases (gzip compressed)
+      - name: Bundle compact offline GeoIP/GeoSite databases (lite, ~9MB APK savings)
         run: |
           mkdir -p app/src/main/assets/mihomo
-          curl -fL --retry 3 -o /tmp/geoip.metadb \
-            https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb
-          curl -fL --retry 3 -o /tmp/Country.mmdb \
-            https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb
-          curl -fL --retry 3 -o /tmp/geosite.dat \
-            https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat
-          gzip -9 -c /tmp/geoip.metadb > app/src/main/assets/mihomo/geoip.metadb.gz
-          gzip -9 -c /tmp/Country.mmdb > app/src/main/assets/mihomo/Country.mmdb.gz
-          gzip -9 -c /tmp/geosite.dat > app/src/main/assets/mihomo/geosite.dat.gz
+          curl -fL --retry 3 -o app/src/main/assets/mihomo/geoip.metadb \
+            https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip-lite.metadb
+          curl -fL --retry 3 -o app/src/main/assets/mihomo/geosite.dat \
+            https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite-lite.dat
           ls -lh app/src/main/assets/mihomo/
 
       - name: Setup JDK 17

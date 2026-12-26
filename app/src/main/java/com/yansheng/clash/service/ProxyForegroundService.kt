@@ -423,7 +423,8 @@ class ProxyForegroundService : Service() {
     }
 
     private suspend fun refreshProxiesAndNotify() {
-        val profileId = configRepo.getSettings().activeProfileId
+        val settings = configRepo.getSettings()
+        val profileId = settings.activeProfileId
         val preferredGroup = configRepo.getLastSelectedGroup(profileId)
         val cachedDelays = configRepo.getCachedDelays(profileId)
         apiClient.getProxies().onSuccess { (groups, nodes) ->
@@ -433,6 +434,19 @@ class ProxyForegroundService : Service() {
                 preferredGroupName = preferredGroup,
                 cachedDelays = cachedDelays
             )
+            // 若当前为全局模式，启动或热切换配置后自动将 GLOBAL 指向当前有效节点/策略组，防止指向 DIRECT 或信息节点导致断网
+            if (settings.mode.equals("global", ignoreCase = true)) {
+                val cur = WatchMetaStateHolder.snapshot.value
+                val candidates = buildList {
+                    if (cur.currentNode.isNotBlank()) add(cur.currentNode)
+                    if (cur.currentGroup.isNotBlank()) add(cur.currentGroup)
+                    groups.forEach { g ->
+                        if (g.current.isNotBlank()) add(g.current)
+                        add(g.name)
+                    }
+                }
+                apiClient.syncGlobalGroup(candidates)
+            }
         }
         val snap = WatchMetaStateHolder.snapshot.value
         val detail = "${snap.currentNode} · ${formatMode(snap.mode)}"

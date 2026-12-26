@@ -246,6 +246,57 @@ class MihomoApiClient(
         }
     }
 
+    /**
+     * 断开当前所有活跃连接，使模式切换（规则/全局/直连）或全局节点变更立即生效。
+     */
+    suspend fun closeAllConnections(): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url("$baseUrl/connections")
+                .delete()
+                .build()
+            client.newCall(req).execute().use { /* 忽略非关键错误 */ }
+        }
+    }
+
+    /**
+     * 同步 mihomo 内置 GLOBAL 策略组指针：
+     * Clash Meta 在 global 模式下所有流量均走 GLOBAL 组，默认指向 DIRECT 或首行机场信息节点会导致全网不通。
+     * 此方法优先将 GLOBAL 同步为用户当前选中的有效节点/策略组，并自动跳过内置策略与机场提示节点。
+     */
+    suspend fun syncGlobalGroup(preferredCandidates: List<String> = emptyList()): Result<String?> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder().url("$baseUrl/proxies/GLOBAL").get().build()
+                val body = client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@runCatching null
+                    resp.body?.string().orEmpty()
+                }
+                val obj = json.parseToJsonElement(body).jsonObject
+                val now = obj["now"]?.jsonPrimitive?.content.orEmpty()
+                val all = obj["all"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content }.orEmpty()
+                if (all.isEmpty()) return@runCatching null
+
+                val builtin = setOf("DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE")
+                val infoKeywords = listOf("流量", "到期", "官网", "订阅", "过期", "重置", "剩余", "套餐", "公告", "网址", "更新")
+                fun isUsableProxy(name: String): Boolean {
+                    if (name.isBlank() || name.uppercase() in builtin) return false
+                    return infoKeywords.none { name.contains(it, ignoreCase = true) }
+                }
+
+                val target = preferredCandidates.firstOrNull { it in all && isUsableProxy(it) }
+                    ?: now.takeIf { it in all && isUsableProxy(it) }
+                    ?: all.firstOrNull { isUsableProxy(it) }
+                    ?: all.firstOrNull { it.uppercase() !in builtin }
+                    ?: return@runCatching null
+
+                if (target != now) {
+                    selectProxy("GLOBAL", target).getOrThrow()
+                }
+                target
+            }
+        }
+
     suspend fun patchAllowLan(allowLan: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val req = Request.Builder()

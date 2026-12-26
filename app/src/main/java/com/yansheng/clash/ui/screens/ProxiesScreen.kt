@@ -96,13 +96,13 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
     // 并将测速与布局/排序快捷操作置于顶部触手可及的位置。
     ScreenScaffold(
         scrollState = listState,
-        contentPadding = PaddingValues(top = 52.dp, bottom = 52.dp, start = 10.dp, end = 10.dp)
+        contentPadding = PaddingValues(top = 52.dp, bottom = 56.dp, start = 12.dp, end = 12.dp)
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = contentPadding,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item(key = "header") {
                 ListHeader(
@@ -165,12 +165,10 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
                     )
                 }
             } else {
-                // 1. 顶部快捷操作栏：主测速按钮 + 标准 Wear M3 圆形 IconToggleButton（双列/排序）
+                // 1. 顶部快捷操作栏：主测速按钮 + 标准 Wear M3 圆形 IconToggleButton（不施加 transformedHeight，防止边缘挤压）
                 item(key = "top_action_bar") {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .transformedHeight(this, transformationSpec),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -182,8 +180,8 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
                             },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(44.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                .height(40.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -192,12 +190,12 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
                                 Icon(
                                     imageVector = Icons.Rounded.Speed,
                                     contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             },
                             label = {
                                 Text(
-                                    text = if (isTesting) "测速中..." else "整组测速",
+                                    text = if (isTesting) "测速中" else "测速",
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -210,7 +208,7 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 viewModel.setProxyTwoColumn(checked)
                             },
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
                                 imageVector = if (settings.proxyListTwoColumn) {
@@ -219,7 +217,7 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
                                     Icons.Rounded.ViewAgenda
                                 },
                                 contentDescription = if (settings.proxyListTwoColumn) "切换单列" else "切换双列",
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
 
@@ -229,12 +227,12 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 viewModel.setProxySortByDelay(checked)
                             },
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.Sort,
                                 contentDescription = if (sortByDelay) "恢复默认排序" else "按延迟排序",
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -282,7 +280,7 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
                     }
                 }
 
-                // 4. 双列固定高度不堆叠布局 vs 单列标准 Wear M3 RadioButton 布局
+                // 4. 双列固定高度不堆叠布局（Row 禁止叠加 transformedHeight，防止与内部固定高度 Card 发生纵向重叠）
                 if (settings.proxyListTwoColumn) {
                     val rows = displayNodes.chunked(2)
                     items(
@@ -290,9 +288,7 @@ fun ProxiesScreen(viewModel: WatchMetaViewModel) {
                         key = { pair -> "row_${activeGroup.name}_${pair.joinToString("|")}" }
                     ) { pair ->
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .transformedHeight(this, transformationSpec),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             pair.forEach { nodeName ->
