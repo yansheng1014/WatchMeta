@@ -79,9 +79,20 @@ adb install -r WatchMeta-v1.0.x-armeabi-v7a-release.apk
 # 授予免 VPN 全局 HTTP 代理权限（仅需一次，重启手表永久有效）
 adb shell pm grant com.yansheng.clash android.permission.WRITE_SECURE_SETTINGS
 
+# 【强烈推荐 / One UI 9 Watch 必做】加入系统电池白名单，防止划掉最近任务时后台被杀导致假断网
+adb shell dumpsys deviceidle whitelist +com.yansheng.clash
+
 # （可选）授予本机文件管理器访问所有文件权限，便于直接导入手表本地 YAML
 adb shell appops set com.yansheng.clash MANAGE_EXTERNAL_STORAGE allow
 ```
+
+> [!IMPORTANT]
+> **One UI 9 Watch（Wear OS 7）后台保活必看提醒**：
+> 升级 One UI 9 Watch 后，系统后台查杀策略更严格。若未加入电池白名单，在最近任务中划掉 WatchMeta 卡片可能导致内核进程被强杀、同时残留 `127.0.0.1:7890` 系统代理引发全表无法联网（`Failed to connect to /127.0.0.1:7890`）。
+> 请务必执行一次以下命令将 WatchMeta 加入系统电池白名单（或在手表「设置 → 应用程序 → WatchMeta → 电池」设为**不受限制**）：
+> ```bash
+> adb shell dumpsys deviceidle whitelist +com.yansheng.clash
+> ```
 
 ---
 
